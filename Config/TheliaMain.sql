@@ -294,5 +294,29 @@ CREATE TABLE `catalog_assistant_writing_cost`
         ON UPDATE CASCADE
         ON DELETE CASCADE
 ) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_general_ci' ROW_FORMAT=DYNAMIC;
+
+-- ---------------------------------------------------------------------
+-- catalog_assistant_feature_reference_proposal
+-- ---------------------------------------------------------------------
+
+DROP TABLE IF EXISTS `catalog_assistant_feature_reference_proposal`;
+
+CREATE TABLE `catalog_assistant_feature_reference_proposal`
+(
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `supplier_model_id` INTEGER NOT NULL,
+    `status` VARCHAR(16) DEFAULT 'pending' NOT NULL,
+    `payload` MEDIUMTEXT NOT NULL,
+    `created_at` TIMESTAMP NULL,
+    `updated_at` TIMESTAMP NULL,
+    PRIMARY KEY (`id`),
+    INDEX `idx_catalog_assistant_feature_reference_proposal_status` (`supplier_model_id`, `status`),
+    CONSTRAINT `fk_catalog_assistant_feature_reference_proposal_model`
+        FOREIGN KEY (`supplier_model_id`)
+        REFERENCES `catalog_assistant_supplier_model` (`id`)
+        ON UPDATE CASCADE
+        ON DELETE CASCADE
+) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_general_ci' ROW_FORMAT=DYNAMIC;
+
 # This restores the fkey checks, after having unset them earlier
 SET FOREIGN_KEY_CHECKS = 1;
