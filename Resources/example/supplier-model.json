@@ -1,0 +1,71 @@
+{
+    "name": "Acme Distribution",
+    "version": 1,
+    "recognition": {
+        "headers": ["reference", "designation", "famille", "marque", "prix_achat_ht", "stock", "poids_g", "ean", "taille"]
+    },
+    "joinKey": "REF",
+    "decimalSeparator": ",",
+    "files": [
+        {
+            "role": "price",
+            "pattern": "acme_tarif_*.xlsx",
+            "sheet": "Tarif",
+            "layout": "wide",
+            "key": "Référence"
+        },
+        {
+            "role": "features",
+            "pattern": "acme_caracteristiques_*.csv",
+            "sheet": null,
+            "layout": "long",
+            "key": "Référence",
+            "nameColumn": "Caractéristique",
+            "valueColumn": "Valeur",
+            "keep": ["Couleur", "Matière"]
+        }
+    ],
+    "dictionaries": {
+        "families": {
+            "CASQUES JET": "Casques > Jet",
+            "CASQUES INTEGRAUX": "Casques > Intégraux",
+            "GANTS ETE": "Gants > Été"
+        },
+        "attributeValues": {
+            "Taille": {"XXL": "2XL", "TU": "Taille unique"}
+        },
+        "units": {
+            "Poids (g)": "g"
+        }
+    },
+    "instruction": "Write in French, in a factual tone, without superlatives. The title is the model name followed by the brand. The short description is one sentence. The description lists the use, then the materials, then the sizes. Never invent a measurement or a certification that the supplier file does not give.",
+    "profile": {
+        "version": 2,
+        "sheet": null,
+        "columns": {
+            "REF": {"field": "reference"},
+            "REF_PARENT": {"field": "product_reference"},
+            "Désignation": {"field": "title", "locale": "fr_FR"},
+            "Famille": {"field": "category"},
+            "Marque": {"field": "brand"},
+            "Prix achat HT": {"field": "price"},
+            "Stock": {"field": "stock"},
+            "Poids (g)": {"field": "weight"},
+            "EAN": {"field": "ean"},
+            "Taille": {"field": "attribute", "name": "Taille"},
+            "Couleur": {"field": "feature", "name": "Couleur", "locale": "fr_FR"},
+            "Matière": {"field": "feature", "name": "Matière", "locale": "fr_FR"}
+        },
+        "rules": [
+            {"type": "filter", "column": "Famille", "notIn": ["PIECES DETACHEES"], "reason": "Family not sold"},
+            {"type": "regex", "column": "REF", "target": "REF_PARENT", "pattern": "/^(.+)-[A-Z0-9]{1,3}$/", "replacement": "$1"},
+            {"type": "case", "column": "Désignation", "keep": ["ABS", "LED", "DOT"]},
+            {"type": "coefficient", "column": "Prix achat HT", "factor": "1.8", "ending": "0.90"},
+            {"type": "unit", "column": "Poids (g)", "from": "g", "to": "kg"},
+            {"type": "map", "column": "Famille", "values": {"CASQUES JET": "Casques > Jet", "CASQUES INTEGRAUX": "Casques > Intégraux", "GANTS ETE": "Gants > Été"}},
+            {"type": "map", "column": "Taille", "values": {"XXL": "2XL", "TU": "Taille unique"}}
+        ],
+        "grouping": {"parentColumn": "REF_PARENT"},
+        "defaultCombination": {"attribute": "Taille", "preferred": ["M", "38", "42"]}
+    }
+}

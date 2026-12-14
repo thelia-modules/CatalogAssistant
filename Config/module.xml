@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<module>
+    <fullnamespace>CatalogAssistant\CatalogAssistant</fullnamespace>
+    <descriptive locale="en_US">
+        <title>Catalog Assistant</title>
+    </descriptive>
+    <descriptive locale="fr_FR">
+        <title>Assistant catalogue</title>
+    </descriptive>
+    <version>1.0.0</version>
+    <author>
+        <name>Thelia</name>
+        <email>info@thelia.net</email>
+    </author>
+    <type>classic</type>
+    <thelia>3.3.0</thelia>
+    <stability>alpha</stability>
+    <required>
+        <module version="&gt;=2.1.0">CsvImporter</module>
+    </required>
+</module>

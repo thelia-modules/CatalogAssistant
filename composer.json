@@ -1,0 +1,13 @@
+{
+    "name": "thelia/catalog-assistant-module",
+    "description": "Builds and updates product sheets from supplier files, on top of CsvImporter.",
+    "license": "LGPL-3.0+",
+    "type": "thelia-module",
+    "require": {
+        "thelia/installer": "~1.1",
+        "thelia/csv-importer-module": "^2.1"
+    },
+    "extra": {
+        "installer-name": "CatalogAssistant"
+    }
+}

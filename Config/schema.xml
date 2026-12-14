@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<database defaultIdMethod="native" name="TheliaMain"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:noNamespaceSchemaLocation="../../../../vendor/thelia/propel/resources/xsd/database.xsd" >
+    <vendor type="mysql">
+        <parameter name="Engine" value="InnoDB"/>
+        <parameter name="Charset" value="utf8mb4"/>
+        <parameter name="Collate" value="utf8mb4_general_ci"/>
+        <parameter name="RowFormat" value="DYNAMIC"/>
+    </vendor>
+    <table name="catalog_assistant_supplier_model" namespace="CatalogAssistant\Model" phpName="SupplierModel">
+        <column autoIncrement="true" name="id" primaryKey="true" required="true" type="INTEGER" />
+        <column name="name" required="true" type="VARCHAR" size="100" />
+        <column name="version" defaultValue="1" required="true" type="INTEGER" />
+        <column name="headers" required="true" type="LONGVARCHAR" />
+        <column name="file_patterns" required="true" type="LONGVARCHAR" />
+        <column name="files" required="true" type="LONGVARCHAR" />
+        <column name="join_key" required="true" type="VARCHAR" size="255" />
+        <column name="decimal_separator" type="VARCHAR" size="1" />
+        <column name="profile_id" type="INTEGER" />
+        <column name="profile" required="true" type="LONGVARCHAR" />
+        <column name="dictionaries" required="true" type="LONGVARCHAR" />
+        <column name="instruction" type="LONGVARCHAR" />
+        <unique name="catalog_assistant_supplier_model_name_unique">
+            <unique-column name="name" />
+        </unique>
+        <behavior name="timestampable" />
+    </table>
+
+    <table name="catalog_assistant_fingerprint" namespace="CatalogAssistant\Model" phpName="Fingerprint">
+        <column autoIncrement="true" name="id" primaryKey="true" required="true" type="INTEGER" />
+        <column name="product_id" required="true" type="INTEGER" />
+        <column name="product_sale_elements_id" defaultValue="0" required="true" type="INTEGER" />
+        <column name="field" required="true" type="VARCHAR" size="32" />
+        <column name="name" defaultValue="" required="true" type="VARCHAR" size="255" />
+        <column name="locale" defaultValue="" required="true" type="VARCHAR" size="8" />
+        <column name="fingerprint" required="true" type="CHAR" size="64" />
+        <column name="written_at" required="true" type="TIMESTAMP" />
+        <foreign-key foreignTable="product" name="fk_catalog_assistant_fingerprint_product" onDelete="CASCADE" onUpdate="CASCADE">
+            <reference foreign="id" local="product_id" />
+        </foreign-key>
+        <unique name="catalog_assistant_fingerprint_target_unique">
+            <unique-column name="product_id" />
+            <unique-column name="product_sale_elements_id" />
+            <unique-column name="field" />
+            <unique-column name="name" />
+            <unique-column name="locale" />
+        </unique>
+    </table>
+
+    <table name="catalog_assistant_sheet_state" namespace="CatalogAssistant\Model" phpName="SheetState">
+        <column autoIncrement="true" name="id" primaryKey="true" required="true" type="INTEGER" />
+        <column name="product_id" required="true" type="INTEGER" />
+        <column name="state" required="true" type="VARCHAR" size="16" />
+        <column name="reasons" type="LONGVARCHAR" />
+        <column name="supplier_model_id" type="INTEGER" />
+        <foreign-key foreignTable="product" name="fk_catalog_assistant_sheet_state_product" onDelete="CASCADE" onUpdate="CASCADE">
+            <reference foreign="id" local="product_id" />
+        </foreign-key>
+        <foreign-key foreignTable="catalog_assistant_supplier_model" name="fk_catalog_assistant_sheet_state_model" onDelete="SET NULL" onUpdate="CASCADE">
+            <reference foreign="id" local="supplier_model_id" />
+        </foreign-key>
+        <unique name="catalog_assistant_sheet_state_product_unique">
+            <unique-column name="product_id" />
+        </unique>
+        <index name="idx_catalog_assistant_sheet_state_state">
+            <index-column name="state" />
+        </index>
+        <behavior name="timestampable" />
+    </table>
+
+    <table name="catalog_assistant_work_row" namespace="CatalogAssistant\Model" phpName="WorkRow">
+        <column autoIncrement="true" name="id" primaryKey="true" required="true" type="BIGINT" />
+        <column name="batch" required="true" type="VARCHAR" size="32" />
+        <column name="article_key" required="true" size="255" sqlType="VARBINARY(255)" type="VARCHAR" />
+        <column name="column_name" required="true" size="255" sqlType="VARBINARY(255)" type="VARCHAR" />
+        <column name="value" required="true" sqlType="MEDIUMTEXT" type="LONGVARCHAR" />
+        <unique name="catalog_assistant_work_row_cell_unique">
+            <unique-column name="batch" />
+            <unique-column name="article_key" />
+            <unique-column name="column_name" />
+        </unique>
+    </table>
+
+    <external-schema filename="local/config/schema.xml" referenceOnly="true" />
+</database>
