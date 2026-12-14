@@ -18,7 +18,9 @@ use CatalogAssistant\Model\Fingerprint as FingerprintRow;
 use CatalogAssistant\Model\FingerprintQuery;
 
 /**
- * The fingerprint of every value the module had written, by product, combination, field, name and language.
+ * The fingerprint of every value the module had written, by product, combination, field, name and language, and who
+ * wrote it: an import of a file, or the assistant. What the file last said for the field is kept next to it, to tell a
+ * file that changed from a file that did not.
  * A combination of 0, an empty name or an empty language stand for "none": the database then still guards uniqueness.
  */
 final readonly class FingerprintRepository
@@ -28,7 +30,10 @@ final readonly class FingerprintRepository
         return hash('sha256', $value ?? '');
     }
 
-    public function record(int $productId, ?int $productSaleElementsId, string $field, ?string $name, ?string $locale, ?string $value): void
+    /**
+     * An import records the value it wrote as what the file says; the assistant keeps what the file last said.
+     */
+    public function record(int $productId, ?int $productSaleElementsId, string $field, ?string $name, ?string $locale, ?string $value, FingerprintOrigin $origin = FingerprintOrigin::Import): void
     {
         $row = $this->query($productId, $productSaleElementsId, $field, $name, $locale)->findOne() ?? (new FingerprintRow())
             ->setProductId($productId)
@@ -37,12 +42,38 @@ final readonly class FingerprintRepository
             ->setName($name ?? '')
             ->setLocale($locale ?? '');
 
-        $row->setFingerprint($this->hashOf($value))->setWrittenAt(new \DateTimeImmutable())->save();
+        $row->setFingerprint($this->hashOf($value))->setOrigin($origin->value)->setWrittenAt(new \DateTimeImmutable());
+
+        if (FingerprintOrigin::Import === $origin) {
+            $row->setSourceFingerprint($this->hashOf($value));
+        }
+
+        $row->save();
     }
 
     public function find(int $productId, ?int $productSaleElementsId, string $field, ?string $name, ?string $locale): ?string
     {
         return $this->query($productId, $productSaleElementsId, $field, $name, $locale)->findOne()?->getFingerprint();
+    }
+
+    public function originOf(int $productId, ?int $productSaleElementsId, string $field, ?string $name, ?string $locale): ?FingerprintOrigin
+    {
+        $origin = $this->query($productId, $productSaleElementsId, $field, $name, $locale)->findOne()?->getOrigin();
+
+        return null === $origin ? null : FingerprintOrigin::tryFrom($origin);
+    }
+
+    public function sourceOf(int $productId, ?int $productSaleElementsId, string $field, ?string $name, ?string $locale): ?string
+    {
+        return $this->query($productId, $productSaleElementsId, $field, $name, $locale)->findOne()?->getSourceFingerprint();
+    }
+
+    /**
+     * Keeps what the file now says for a field the assistant wrote, so that the same file is not taken for a change twice.
+     */
+    public function noteSource(int $productId, ?int $productSaleElementsId, string $field, ?string $name, ?string $locale, ?string $value): void
+    {
+        $this->query($productId, $productSaleElementsId, $field, $name, $locale)->findOne()?->setSourceFingerprint($this->hashOf($value))->save();
     }
 
     private function query(int $productId, ?int $productSaleElementsId, string $field, ?string $name, ?string $locale): FingerprintQuery

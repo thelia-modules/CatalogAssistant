@@ -45,6 +45,8 @@ CREATE TABLE `catalog_assistant_fingerprint`
     `name` VARCHAR(255) DEFAULT '' NOT NULL,
     `locale` VARCHAR(8) DEFAULT '' NOT NULL,
     `fingerprint` CHAR(64) NOT NULL,
+    `origin` VARCHAR(16) DEFAULT 'import' NOT NULL,
+    `source_fingerprint` CHAR(64),
     `written_at` TIMESTAMP NOT NULL,
     PRIMARY KEY (`id`),
     UNIQUE INDEX `catalog_assistant_fingerprint_target_unique` (`product_id`, `product_sale_elements_id`, `field`, `name`, `locale`),
@@ -171,6 +173,122 @@ CREATE TABLE `catalog_assistant_review_mark`
     PRIMARY KEY (`id`),
     INDEX `fi_catalog_assistant_review_mark_model` (`supplier_model_id`),
     CONSTRAINT `fk_catalog_assistant_review_mark_model`
+        FOREIGN KEY (`supplier_model_id`)
+        REFERENCES `catalog_assistant_supplier_model` (`id`)
+        ON UPDATE CASCADE
+        ON DELETE CASCADE
+) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_general_ci' ROW_FORMAT=DYNAMIC;
+
+-- ---------------------------------------------------------------------
+-- catalog_assistant_writing_sheet
+-- ---------------------------------------------------------------------
+
+DROP TABLE IF EXISTS `catalog_assistant_writing_sheet`;
+
+CREATE TABLE `catalog_assistant_writing_sheet`
+(
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `product_id` INTEGER NOT NULL,
+    `supplier_model_id` INTEGER NOT NULL,
+    `source` MEDIUMTEXT NOT NULL,
+    `source_fingerprint` CHAR(64) NOT NULL,
+    `written_fingerprint` CHAR(64),
+    `created_at` TIMESTAMP NULL,
+    `updated_at` TIMESTAMP NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE INDEX `catalog_assistant_writing_sheet_product_unique` (`product_id`),
+    INDEX `fi_catalog_assistant_writing_sheet_model` (`supplier_model_id`),
+    CONSTRAINT `fk_catalog_assistant_writing_sheet_product`
+        FOREIGN KEY (`product_id`)
+        REFERENCES `product` (`id`)
+        ON UPDATE CASCADE
+        ON DELETE CASCADE,
+    CONSTRAINT `fk_catalog_assistant_writing_sheet_model`
+        FOREIGN KEY (`supplier_model_id`)
+        REFERENCES `catalog_assistant_supplier_model` (`id`)
+        ON UPDATE CASCADE
+        ON DELETE CASCADE
+) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_general_ci' ROW_FORMAT=DYNAMIC;
+
+-- ---------------------------------------------------------------------
+-- catalog_assistant_writing_run
+-- ---------------------------------------------------------------------
+
+DROP TABLE IF EXISTS `catalog_assistant_writing_run`;
+
+CREATE TABLE `catalog_assistant_writing_run`
+(
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `supplier_model_id` INTEGER NOT NULL,
+    `locales` TEXT NOT NULL,
+    `status` VARCHAR(16) NOT NULL,
+    `message` TEXT,
+    `cost` VARCHAR(32) DEFAULT '0' NOT NULL,
+    `admin_id` INTEGER,
+    `heartbeat_at` TIMESTAMP NULL,
+    `owner_token` VARCHAR(32),
+    `created_at` TIMESTAMP NULL,
+    `updated_at` TIMESTAMP NULL,
+    PRIMARY KEY (`id`),
+    INDEX `idx_catalog_assistant_writing_run_status` (`supplier_model_id`, `status`),
+    CONSTRAINT `fk_catalog_assistant_writing_run_model`
+        FOREIGN KEY (`supplier_model_id`)
+        REFERENCES `catalog_assistant_supplier_model` (`id`)
+        ON UPDATE CASCADE
+        ON DELETE CASCADE
+) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_general_ci' ROW_FORMAT=DYNAMIC;
+
+-- ---------------------------------------------------------------------
+-- catalog_assistant_writing_item
+-- ---------------------------------------------------------------------
+
+DROP TABLE IF EXISTS `catalog_assistant_writing_item`;
+
+CREATE TABLE `catalog_assistant_writing_item`
+(
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `run_id` INTEGER NOT NULL,
+    `product_id` INTEGER NOT NULL,
+    `status` VARCHAR(16) NOT NULL,
+    `locales_done` TEXT NOT NULL,
+    `reason` TEXT,
+    `kept` TEXT,
+    `created_at` TIMESTAMP NULL,
+    `updated_at` TIMESTAMP NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE INDEX `catalog_assistant_writing_item_target_unique` (`run_id`, `product_id`),
+    INDEX `idx_catalog_assistant_writing_item_status` (`run_id`, `status`),
+    INDEX `fi_catalog_assistant_writing_item_product` (`product_id`),
+    CONSTRAINT `fk_catalog_assistant_writing_item_run`
+        FOREIGN KEY (`run_id`)
+        REFERENCES `catalog_assistant_writing_run` (`id`)
+        ON UPDATE CASCADE
+        ON DELETE CASCADE,
+    CONSTRAINT `fk_catalog_assistant_writing_item_product`
+        FOREIGN KEY (`product_id`)
+        REFERENCES `product` (`id`)
+        ON UPDATE CASCADE
+        ON DELETE CASCADE
+) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_general_ci' ROW_FORMAT=DYNAMIC;
+
+-- ---------------------------------------------------------------------
+-- catalog_assistant_writing_cost
+-- ---------------------------------------------------------------------
+
+DROP TABLE IF EXISTS `catalog_assistant_writing_cost`;
+
+CREATE TABLE `catalog_assistant_writing_cost`
+(
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `supplier_model_id` INTEGER NOT NULL,
+    `kind` VARCHAR(16) NOT NULL,
+    `units` INTEGER NOT NULL,
+    `cost` VARCHAR(32) NOT NULL,
+    `created_at` TIMESTAMP NULL,
+    `updated_at` TIMESTAMP NULL,
+    PRIMARY KEY (`id`),
+    INDEX `idx_catalog_assistant_writing_cost_kind` (`supplier_model_id`, `kind`),
+    CONSTRAINT `fk_catalog_assistant_writing_cost_model`
         FOREIGN KEY (`supplier_model_id`)
         REFERENCES `catalog_assistant_supplier_model` (`id`)
         ON UPDATE CASCADE

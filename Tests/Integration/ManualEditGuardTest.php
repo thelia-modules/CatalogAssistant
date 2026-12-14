@@ -15,13 +15,17 @@ declare(strict_types=1);
 namespace CatalogAssistant\Tests\Integration;
 
 use CatalogAssistant\Event\ProductSheetWrittenEvent;
+use CatalogAssistant\Fingerprint\FingerprintOrigin;
 use CatalogAssistant\Fingerprint\FingerprintRepository;
+use CatalogAssistant\Listener\ManualEditGuard;
 use CatalogAssistant\Model\FingerprintQuery;
 use CatalogAssistant\Sheet\SheetStateRepository;
 use CatalogAssistant\Sheet\SheetStatus;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
 use CatalogAssistant\Supplier\SupplierModelRepository;
 use CatalogAssistant\Tests\Unit\Supplier\SupplierModelDefinitionTest;
+use CatalogAssistant\Writing\SheetSource;
+use CatalogAssistant\Writing\WritingSheetRepository;
 use CsvImporter\Event\FieldWriteEvent;
 use CsvImporter\Event\RowWrittenEvent;
 use CsvImporter\Import\ImportMode;
@@ -30,6 +34,8 @@ use CsvImporter\Mapping\ImportMapping;
 use CsvImporter\Profile\ImportProfile;
 use CsvImporter\Profile\ProfileRepository;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+use Thelia\Model\Lang;
+use Thelia\Model\LangQuery;
 use Thelia\Model\Map\ProductTableMap;
 use Thelia\Model\ProductQuery;
 use Thelia\Test\IntegrationTestCase;
@@ -40,6 +46,22 @@ final class ManualEditGuardTest extends IntegrationTestCase
 
     private ?int $linkedProfileId = null;
     private ?int $linkedJobId = null;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        LangQuery::create()->update(['ByDefault' => 0]);
+        LangQuery::create()->filterByLocale('fr_FR')->update(['ByDefault' => 1, 'Active' => 1]);
+        Lang::resetDefaultLanguageCache();
+        Lang::resetActiveLangsCache();
+    }
+
+    protected function tearDown(): void
+    {
+        parent::tearDown();
+        Lang::resetDefaultLanguageCache();
+        Lang::resetActiveLangsCache();
+    }
 
     /**
      * A profile that belongs to a supplier model, and a job that runs it.
@@ -137,6 +159,99 @@ final class ManualEditGuardTest extends IntegrationTestCase
         self::assertFalse($this->fieldWrite($product, 'chapo', null, 'fr_FR', 'Edited by hand', 'New')->isRefused(), 'no fingerprint for the chapo');
         self::assertFalse($this->fieldWrite($product, 'title', null, 'en_US', 'Edited by hand', 'New')->isRefused(), 'no fingerprint for this language');
         self::assertFalse($this->fieldWrite($this->createProduct('GUARD-4B'), 'title', null, 'fr_FR', 'Edited by hand', 'New')->isRefused(), 'no fingerprint for this product');
+    }
+
+    private function assistantWrites(int $product, string $field, string $locale, string $text): void
+    {
+        (new FingerprintRepository())->record($product, null, $field, null, $locale, $text, FingerprintOrigin::Writing);
+    }
+
+    public function testATextTheAssistantWroteIsRefusedToTheImportWithAReasonThatSaysSo(): void
+    {
+        $product = $this->createProduct('GUARD-AI-1');
+        $this->rowWritten($product, [$this->title('Casque jet')]);
+        $this->assistantWrites($product, 'title', 'fr_FR', 'Written title');
+
+        $event = $this->fieldWrite($product, 'title', null, 'fr_FR', 'Written title', 'Casque jet');
+
+        self::assertTrue($event->isRefused());
+        self::assertSame(ManualEditGuard::WRITTEN_BY_THE_ASSISTANT, $event->refusalReason());
+        self::assertSame('written by the assistant', $event->refusalReason());
+        self::assertFalse($this->fieldWrite($product, 'chapo', null, 'fr_FR', 'Anything', 'New')->isRefused(), 'a field the assistant did not write follows the file');
+    }
+
+    public function testATextTheAssistantWroteThenSomeoneEditedIsStillReportedAsEditedByHand(): void
+    {
+        $product = $this->createProduct('GUARD-AI-2');
+        $this->assistantWrites($product, 'description', 'fr_FR', '<p>Written</p>');
+
+        self::assertSame('manually edited', $this->fieldWrite($product, 'description', null, 'fr_FR', '<p>Retouched</p>', '<p>File</p>')->refusalReason());
+    }
+
+    public function testAnImportThatWritesAFieldAgainTakesItBackFromTheAssistantOnlyThroughAFreshRecord(): void
+    {
+        $product = $this->createProduct('GUARD-AI-3');
+        $this->assistantWrites($product, 'title', 'fr_FR', 'Written title');
+        $fingerprints = new FingerprintRepository();
+
+        self::assertSame(FingerprintOrigin::Writing, $fingerprints->originOf($product, null, 'title', null, 'fr_FR'));
+
+        $this->rowWritten($product, [$this->title('File title')], false);
+
+        self::assertSame(FingerprintOrigin::Import, $fingerprints->originOf($product, null, 'title', null, 'fr_FR'));
+        self::assertFalse($this->fieldWrite($product, 'title', null, 'fr_FR', 'File title', 'File title 2')->isRefused());
+    }
+
+    public function testARefusedTextOfTheFileThatChangedMakesTheSheetWaitForANewWritingOnlyOnce(): void
+    {
+        $product = $this->createProduct('GUARD-AI-4');
+        $modelId = (new SupplierModelRepository())->findByProfileId($this->linkedProfile())->id;
+        $sheets = new WritingSheetRepository();
+        $this->rowWritten($product, [$this->title('Casque jet')]);
+        $sheets->capture($product, $modelId, $product + 1000, ['Désignation' => 'Casque jet'], ['title' => 'Casque jet'], true);
+        $this->assistantWrites($product, 'title', 'fr_FR', 'Written title');
+        $sheets->markWritten($product, $sheets->find($product)->getSourceFingerprint());
+
+        self::assertTrue($this->fieldWrite($product, 'title', null, 'fr_FR', 'Written title', 'Casque jet')->isRefused());
+        self::assertSame([], $sheets->waitingFor($modelId), 'the file says what it said');
+
+        self::assertTrue($this->fieldWrite($product, 'title', null, 'fr_FR', 'Written title', 'Casque jet new', true)->isRefused());
+        self::assertSame([], $sheets->waitingFor($modelId), 'a simulation changes nothing');
+
+        self::assertTrue($this->fieldWrite($product, 'title', null, 'fr_FR', 'Written title', 'Casque jet new')->isRefused());
+        self::assertSame([$product], $sheets->waitingFor($modelId), 'the file says something else now');
+        self::assertSame('Casque jet new', SheetSource::fromJson($sheets->find($product)->getSource())->texts['title']);
+        self::assertSame('Casque jet new', SheetSource::fromJson($sheets->find($product)->getSource())->rows[$product + 1000]['Désignation']);
+
+        $sheets->markWritten($product, $sheets->find($product)->getSourceFingerprint());
+        $this->fieldWrite($product, 'title', null, 'fr_FR', 'Written title', 'Casque jet new');
+        self::assertSame([], $sheets->waitingFor($modelId), 'the same file twice asks for nothing');
+
+        // an announce of the row keeps the cell as the file spells it, with its double space: the cleaned text of the
+        // next refusal must not take the sheet for a changed one every time
+        $sheets->capture($product, $modelId, $product + 1000, ['Désignation' => 'Casque  jet new'], ['title' => 'Casque  jet new'], false);
+        $sheets->markWritten($product, $sheets->find($product)->getSourceFingerprint());
+        $this->fieldWrite($product, 'title', null, 'fr_FR', 'Written title', 'Casque jet new');
+        self::assertSame([], $sheets->waitingFor($modelId), 'a file that did not change is not a change, whatever the spelling of the cell');
+    }
+
+    public function testATextOfTheFileInAnotherLanguageThatChangedDoesNotPutTheSheetBackInTheQueueWhileTheDefaultTextStays(): void
+    {
+        $product = $this->createProduct('GUARD-AI-4B');
+        $modelId = (new SupplierModelRepository())->findByProfileId($this->linkedProfile())->id;
+        $sheets = new WritingSheetRepository();
+        $fingerprints = new FingerprintRepository();
+        $this->rowWritten($product, [$this->title('Casque jet'), $this->title('Jethelm', 'de_DE')]);
+        $sheets->capture($product, $modelId, $product + 1000, ['Désignation' => 'Casque jet'], ['title' => 'Casque jet'], true);
+        $this->assistantWrites($product, 'title', 'de_DE', 'Jet-Helm');
+        $sheets->markWritten($product, $sheets->find($product)->getSourceFingerprint());
+
+        $event = $this->fieldWrite($product, 'title', null, 'de_DE', 'Jet-Helm', 'Jethelm neu');
+
+        self::assertSame(ManualEditGuard::WRITTEN_BY_THE_ASSISTANT, $event->refusalReason(), 'the translation of the assistant is kept');
+        self::assertSame([], $sheets->waitingFor($modelId), 'the translation follows the text in the default language: only that one asks for a new writing');
+        self::assertTrue(hash_equals($fingerprints->hashOf('Jethelm neu'), (string) $fingerprints->sourceOf($product, null, 'title', null, 'de_DE')), 'the new text of the file is noted, so that it is refused once');
+        self::assertSame('Casque jet', SheetSource::fromJson($sheets->find($product)->getSource())->texts['title']);
     }
 
     public function testEachFeatureAndEachLanguageHasItsOwnFingerprint(): void
