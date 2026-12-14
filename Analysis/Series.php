@@ -1,0 +1,57 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * This file is part of the Thelia package.
+ * http://www.thelia.net
+ *
+ * (c) OpenStudio <info@thelia.net>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace CatalogAssistant\Analysis;
+
+use Symfony\Component\DependencyInjection\Attribute\Exclude;
+
+/**
+ * The questions the analysis of one deposit asks, at most AnalysisBounds::MAXIMUM_QUESTIONS, most concerned lines first.
+ */
+#[Exclude]
+final readonly class Series
+{
+    public const OPEN = 'open';
+    public const CLOSED = 'closed';
+
+    /**
+     * @param array<string, mixed>|null                                   $proposedModel the model of an unknown supplier, kept until every question is answered
+     * @param list<array{column: string, value: ?string, reason: string}> $pendingMarks  reviews to record when the proposed model is saved
+     * @param list<Question>                                              $questions
+     */
+    public function __construct(
+        public int $id,
+        public ?int $supplierModelId,
+        public string $name,
+        public string $locale,
+        public string $status,
+        public ?array $proposedModel,
+        public array $pendingMarks,
+        public array $questions,
+    ) {
+    }
+
+    public function isOpen(): bool
+    {
+        return self::OPEN === $this->status;
+    }
+
+    /**
+     * @return list<Question>
+     */
+    public function openQuestions(): array
+    {
+        return array_values(array_filter($this->questions, static fn (Question $question): bool => $question->isOpen()));
+    }
+}

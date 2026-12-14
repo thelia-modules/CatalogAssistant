@@ -83,5 +83,48 @@
         </unique>
     </table>
 
+    <table name="catalog_assistant_analysis_series" namespace="CatalogAssistant\Model" phpName="AnalysisSeries">
+        <column autoIncrement="true" name="id" primaryKey="true" required="true" type="INTEGER" />
+        <column name="supplier_model_id" type="INTEGER" />
+        <column name="name" required="true" type="VARCHAR" size="100" />
+        <column name="locale" required="true" type="VARCHAR" size="8" />
+        <column name="status" defaultValue="open" required="true" type="VARCHAR" size="16" />
+        <column name="proposed_model" type="LONGVARCHAR" />
+        <column name="pending_marks" type="LONGVARCHAR" />
+        <foreign-key foreignTable="catalog_assistant_supplier_model" name="fk_catalog_assistant_analysis_series_model" onDelete="CASCADE" onUpdate="CASCADE">
+            <reference foreign="id" local="supplier_model_id" />
+        </foreign-key>
+        <behavior name="timestampable" />
+    </table>
+
+    <table name="catalog_assistant_analysis_question" namespace="CatalogAssistant\Model" phpName="AnalysisQuestion">
+        <column autoIncrement="true" name="id" primaryKey="true" required="true" type="INTEGER" />
+        <column name="series_id" required="true" type="INTEGER" />
+        <column name="position" required="true" type="INTEGER" />
+        <column name="kind" required="true" type="VARCHAR" size="24" />
+        <column name="rows_concerned" defaultValue="0" required="true" type="INTEGER" />
+        <column name="certainty" required="true" type="DOUBLE" />
+        <column name="status" defaultValue="open" required="true" type="VARCHAR" size="16" />
+        <column name="proposal" required="true" type="LONGVARCHAR" />
+        <column name="given_answer" type="LONGVARCHAR" />
+        <foreign-key foreignTable="catalog_assistant_analysis_series" name="fk_catalog_assistant_analysis_question_series" onDelete="CASCADE" onUpdate="CASCADE">
+            <reference foreign="id" local="series_id" />
+        </foreign-key>
+        <index name="idx_catalog_assistant_analysis_question_series">
+            <index-column name="series_id" />
+            <index-column name="position" />
+        </index>
+    </table>
+
+    <table name="catalog_assistant_review_mark" namespace="CatalogAssistant\Model" phpName="ReviewMark">
+        <column autoIncrement="true" name="id" primaryKey="true" required="true" type="INTEGER" />
+        <column name="supplier_model_id" required="true" type="INTEGER" />
+        <column name="column_name" required="true" type="VARCHAR" size="255" />
+        <column name="value" type="VARCHAR" size="255" />
+        <column name="reason" required="true" type="LONGVARCHAR" />
+        <foreign-key foreignTable="catalog_assistant_supplier_model" name="fk_catalog_assistant_review_mark_model" onDelete="CASCADE" onUpdate="CASCADE">
+            <reference foreign="id" local="supplier_model_id" />
+        </foreign-key>
+    </table>
     <external-schema filename="local/config/schema.xml" referenceOnly="true" />
 </database>

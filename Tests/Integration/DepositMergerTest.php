@@ -26,6 +26,7 @@ use CatalogAssistant\Supplier\FileLayout;
 use CatalogAssistant\Supplier\InvalidSupplierModel;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
 use CatalogAssistant\Tests\TemporaryDirectory;
+use CsvImporter\Mapping\Grouping;
 use CsvImporter\Reader\CsvFileReader;
 use CsvImporter\Reader\ReaderFactory;
 use OpenSpout\Common\Entity\Cell;
@@ -313,5 +314,65 @@ final class DepositMergerTest extends IntegrationTestCase
             ],
             $this->rowsOf($built->path),
         );
+    }
+
+    /**
+     * @param array<string, mixed> $grouping
+     */
+    private function modelGroupedBy(array $grouping, FileDefinition ...$files): SupplierModelDefinition
+    {
+        return new SupplierModelDefinition('Test supplier', 1, [], array_values($files), 'REF', null, ['columns' => [], 'grouping' => $grouping], ['families' => [], 'attributeValues' => [], 'units' => []], '');
+    }
+
+    public function testALineWhoseKeyColumnsAreEmptyTakesTheReferenceColumnOfTheFileForItsParent(): void
+    {
+        $tarif = $this->writeFile('tarif.csv', "REF;MODELE;DECOR;PARENT\nA-S;Alpha;Noir;P-1\nB-S;;;P-2\nC-S;;;\n");
+        $model = new SupplierModelDefinition('Test supplier', 1, [], [$this->wide('price', 'tarif.csv')], 'REF', null, ['columns' => ['PARENT' => ['field' => 'product_reference']], 'grouping' => ['keyColumns' => ['MODELE', 'DECOR'], 'prefix' => 'M-']], ['families' => [], 'attributeValues' => [], 'units' => []], '');
+
+        $rows = $this->rowsOf($this->builder()->build($model, [$tarif])->path);
+
+        self::assertStringStartsWith('M-', $rows[0][WorkFileBuilder::PARENT_REFERENCE_COLUMN]);
+        self::assertSame('P-2', $rows[1][WorkFileBuilder::PARENT_REFERENCE_COLUMN], 'the reference column of the file stands in for the missing key');
+        self::assertSame('', $rows[2][WorkFileBuilder::PARENT_REFERENCE_COLUMN], 'without it, the reference of the variant is used by the importer as before');
+    }
+
+    public function testKeyColumnsAddTheParentReferenceTheImporterWouldComputeToEachLine(): void
+    {
+        $tarif = $this->writeFile('tarif.csv', "REF;MODELE;DECOR\nA-S;Alpha ;Noir\nA-M;ALPHA;noir\nB-S;Beta;Noir\nC-S;;\n");
+        $grouping = ['keyColumns' => ['MODELE', 'DECOR'], 'prefix' => 'M-'];
+
+        $built = $this->builder()->build($this->modelGroupedBy($grouping, $this->wide('price', 'tarif.csv')), [$tarif]);
+
+        $expected = new Grouping(null, ['MODELE', 'DECOR'], 'M-');
+        $rows = $this->rowsOf($built->path);
+
+        self::assertSame(['REF', 'MODELE', 'DECOR', WorkFileBuilder::PARENT_REFERENCE_COLUMN], (new CsvFileReader($built->path))->headers());
+        self::assertSame(['REF', 'MODELE', 'DECOR', WorkFileBuilder::PARENT_REFERENCE_COLUMN], $built->report->columns);
+        self::assertSame($expected->parentReferenceOf(['MODELE' => 'Alpha', 'DECOR' => 'Noir']), $rows[0][WorkFileBuilder::PARENT_REFERENCE_COLUMN]);
+        self::assertSame($rows[0][WorkFileBuilder::PARENT_REFERENCE_COLUMN], $rows[1][WorkFileBuilder::PARENT_REFERENCE_COLUMN], 'the formula ignores case and surrounding blanks, as the importer does');
+        self::assertStringStartsWith('M-', $rows[0][WorkFileBuilder::PARENT_REFERENCE_COLUMN]);
+        self::assertNotSame($rows[0][WorkFileBuilder::PARENT_REFERENCE_COLUMN], $rows[2][WorkFileBuilder::PARENT_REFERENCE_COLUMN]);
+        self::assertSame('', $rows[3][WorkFileBuilder::PARENT_REFERENCE_COLUMN], 'a line that names no parent has none');
+    }
+
+    public function testNoParentReferenceColumnWithoutKeyColumns(): void
+    {
+        $tarif = $this->writeFile('tarif.csv', "REF;MODELE\nA-S;Alpha\n");
+
+        foreach ([null, ['parentColumn' => 'MODELE']] as $grouping) {
+            $model = null === $grouping ? $this->model($this->wide('price', 'tarif.csv')) : $this->modelGroupedBy($grouping, $this->wide('price', 'tarif.csv'));
+
+            self::assertSame(['REF', 'MODELE'], (new CsvFileReader($this->builder()->build($model, [$tarif])->path))->headers());
+        }
+    }
+
+    public function testAFileThatHasTheReservedParentReferenceColumnIsRefusedWhenKeyColumnsAreUsed(): void
+    {
+        $tarif = $this->writeFile('tarif.csv', 'REF;MODELE;'.WorkFileBuilder::PARENT_REFERENCE_COLUMN."\nA-S;Alpha;X\n");
+
+        $this->expectException(InvalidSupplierModel::class);
+        $this->expectExceptionMessage('reserved');
+
+        $this->builder()->build($this->modelGroupedBy(['keyColumns' => ['MODELE'], 'prefix' => ''], $this->wide('price', 'tarif.csv')), [$tarif]);
     }
 }

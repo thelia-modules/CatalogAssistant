@@ -103,5 +103,78 @@ CREATE TABLE `catalog_assistant_work_row`
     UNIQUE INDEX `catalog_assistant_work_row_cell_unique` (`batch`, `article_key`, `column_name`)
 ) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_general_ci' ROW_FORMAT=DYNAMIC;
 
+-- ---------------------------------------------------------------------
+-- catalog_assistant_analysis_series
+-- ---------------------------------------------------------------------
+
+DROP TABLE IF EXISTS `catalog_assistant_analysis_series`;
+
+CREATE TABLE `catalog_assistant_analysis_series`
+(
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `supplier_model_id` INTEGER,
+    `name` VARCHAR(100) NOT NULL,
+    `locale` VARCHAR(8) NOT NULL,
+    `status` VARCHAR(16) DEFAULT 'open' NOT NULL,
+    `proposed_model` TEXT,
+    `pending_marks` TEXT,
+    `created_at` TIMESTAMP NULL,
+    `updated_at` TIMESTAMP NULL,
+    PRIMARY KEY (`id`),
+    INDEX `fi_catalog_assistant_analysis_series_model` (`supplier_model_id`),
+    CONSTRAINT `fk_catalog_assistant_analysis_series_model`
+        FOREIGN KEY (`supplier_model_id`)
+        REFERENCES `catalog_assistant_supplier_model` (`id`)
+        ON UPDATE CASCADE
+        ON DELETE CASCADE
+) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_general_ci' ROW_FORMAT=DYNAMIC;
+
+-- ---------------------------------------------------------------------
+-- catalog_assistant_analysis_question
+-- ---------------------------------------------------------------------
+
+DROP TABLE IF EXISTS `catalog_assistant_analysis_question`;
+
+CREATE TABLE `catalog_assistant_analysis_question`
+(
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `series_id` INTEGER NOT NULL,
+    `position` INTEGER NOT NULL,
+    `kind` VARCHAR(24) NOT NULL,
+    `rows_concerned` INTEGER DEFAULT 0 NOT NULL,
+    `certainty` DOUBLE NOT NULL,
+    `status` VARCHAR(16) DEFAULT 'open' NOT NULL,
+    `proposal` TEXT NOT NULL,
+    `given_answer` TEXT,
+    PRIMARY KEY (`id`),
+    INDEX `idx_catalog_assistant_analysis_question_series` (`series_id`, `position`),
+    CONSTRAINT `fk_catalog_assistant_analysis_question_series`
+        FOREIGN KEY (`series_id`)
+        REFERENCES `catalog_assistant_analysis_series` (`id`)
+        ON UPDATE CASCADE
+        ON DELETE CASCADE
+) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_general_ci' ROW_FORMAT=DYNAMIC;
+
+-- ---------------------------------------------------------------------
+-- catalog_assistant_review_mark
+-- ---------------------------------------------------------------------
+
+DROP TABLE IF EXISTS `catalog_assistant_review_mark`;
+
+CREATE TABLE `catalog_assistant_review_mark`
+(
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `supplier_model_id` INTEGER NOT NULL,
+    `column_name` VARCHAR(255) NOT NULL,
+    `value` VARCHAR(255),
+    `reason` TEXT NOT NULL,
+    PRIMARY KEY (`id`),
+    INDEX `fi_catalog_assistant_review_mark_model` (`supplier_model_id`),
+    CONSTRAINT `fk_catalog_assistant_review_mark_model`
+        FOREIGN KEY (`supplier_model_id`)
+        REFERENCES `catalog_assistant_supplier_model` (`id`)
+        ON UPDATE CASCADE
+        ON DELETE CASCADE
+) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_general_ci' ROW_FORMAT=DYNAMIC;
 # This restores the fkey checks, after having unset them earlier
 SET FOREIGN_KEY_CHECKS = 1;

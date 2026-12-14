@@ -74,11 +74,14 @@ final readonly class WorkTable
      * Writes the batch as a text file, one line per article sorted by key, in the given columns.
      * An article without a value in the required column is left out and counted.
      *
-     * @param list<string> $columns
+     * A computed column is not stored: its function reads the cells of the article and gives the value written.
+     *
+     * @param list<string>                                           $columns
+     * @param array<string, \Closure(array<string, string>): string> $computed by column name
      *
      * @return array{articles: int, withoutRequiredColumn: int}
      */
-    public function export(string $batch, string $path, array $columns, ?string $requiredColumn = null): array
+    public function export(string $batch, string $path, array $columns, ?string $requiredColumn = null, array $computed = []): array
     {
         if (!@touch($path) || !@chmod($path, 0o600)) {
             throw new \RuntimeException('The work file cannot be created');
@@ -101,6 +104,10 @@ final readonly class WorkTable
                     ++$left;
 
                     continue;
+                }
+
+                foreach ($computed as $column => $compute) {
+                    $cells[$column] = $compute($cells);
                 }
 
                 $this->writeLine($handle, array_map(static fn (string $column): string => $cells[$column] ?? '', $columns));

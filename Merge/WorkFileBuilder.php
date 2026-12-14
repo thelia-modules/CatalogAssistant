@@ -14,15 +14,24 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Merge;
 
+use CatalogAssistant\Analysis\ProfileRows;
 use CatalogAssistant\Recognition\SupplierRecognizer;
 use CatalogAssistant\Supplier\InvalidSupplierModel;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
+use CsvImporter\Mapping\CatalogField;
 
 /**
  * From the files of a deposit to the work file: the one table the profile of the supplier model reads.
  */
 final readonly class WorkFileBuilder
 {
+    /**
+     * Reserved: when the profile gathers the rows into products by key columns, the work file holds this column, the
+     * reference of the parent product computed by the grouping of the profile (the one the importer would compute),
+     * so that the rules of the profile can read it. A file of the deposit cannot have a column of this name.
+     */
+    public const PARENT_REFERENCE_COLUMN = 'Assistant parent reference';
+
     public function __construct(
         private DepositMerger $merger,
         private WorkTable $table,
@@ -54,12 +63,46 @@ final readonly class WorkFileBuilder
 
         try {
             $report = $this->merger->merge($batch, $model->joinKey, $sources, $model->decimalSeparator);
+            $computed = $this->computedColumns($model);
+
+            if ([] !== $computed) {
+                if (\in_array(self::PARENT_REFERENCE_COLUMN, $report->columns, true)) {
+                    throw new InvalidSupplierModel(\sprintf('A file of the deposit has a column "%s", which is reserved', self::PARENT_REFERENCE_COLUMN));
+                }
+
+                $report->addColumn(self::PARENT_REFERENCE_COLUMN);
+            }
+
             $path = $this->store->pathFor($batch);
-            $exported = $this->table->export($batch, $path, $report->columns, $model->joinKey);
+            $exported = $this->table->export($batch, $path, $report->columns, $model->joinKey, $computed);
         } finally {
             $this->table->purge($batch);
         }
 
         return new BuiltDeposit($path, $report, $exported['articles'], $exported['withoutRequiredColumn']);
+    }
+
+    /**
+     * @return array<string, \Closure(array<string, string>): string>
+     */
+    private function computedColumns(SupplierModelDefinition $model): array
+    {
+        $grouping = ProfileRows::groupingOf($model);
+
+        if (null === $grouping || null !== $grouping->parentColumn || [] === $grouping->keyColumns) {
+            return [];
+        }
+
+        $fallbackColumn = null;
+
+        foreach ($model->profile['columns'] ?? [] as $header => $target) {
+            if (CatalogField::ProductReference->value === ($target['field'] ?? null)) {
+                $fallbackColumn = (string) $header;
+
+                break;
+            }
+        }
+
+        return [self::PARENT_REFERENCE_COLUMN => static fn (array $cells): string => $grouping->parentReferenceOf($cells) ?? (null === $fallbackColumn ? '' : trim($cells[$fallbackColumn] ?? ''))];
     }
 }
