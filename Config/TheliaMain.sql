@@ -23,6 +23,7 @@ CREATE TABLE `catalog_assistant_supplier_model`
     `profile` TEXT NOT NULL,
     `dictionaries` TEXT NOT NULL,
     `instruction` TEXT,
+    `settings` TEXT,
     `created_at` TIMESTAMP NULL,
     `updated_at` TIMESTAMP NULL,
     PRIMARY KEY (`id`),

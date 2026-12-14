@@ -33,6 +33,43 @@ final class SupplierModelRepositoryTest extends IntegrationTestCase
         self::assertNull($repository->findByProfileId(999999));
     }
 
+    public function testTheExtendedKeysSurviveASaveAndAFind(): void
+    {
+        $repository = new SupplierModelRepository();
+        $model = SupplierModelDefinition::fromArray(SupplierModelDefinitionTest::example())->withChanges([
+            'certaintyThreshold' => 0.65,
+            'defaultCategory' => 'Casques > Jet',
+            'categoryExclusions' => ['Promotions'],
+            'writing' => ['mode' => 'translate', 'examples' => ['<p>Sample</p>']],
+        ]);
+
+        $saved = $repository->save($model);
+        $found = $repository->find($saved->id);
+
+        self::assertSame($saved->toArray(), $found->toArray());
+        self::assertSame(0.65, $found->certaintyThreshold);
+        self::assertSame('Casques > Jet', $found->defaultCategory);
+        self::assertSame(['Promotions'], $found->categoryExclusions);
+        self::assertSame('translate', $found->writing->mode->value);
+        self::assertSame($model->dictionaries, $found->dictionaries);
+        self::assertSame($found->toArray(), $repository->findByName('Acme Distribution')->toArray());
+    }
+
+    public function testARowWrittenBeforeTheSettingsColumnIsReadWithTheDefaults(): void
+    {
+        $repository = new SupplierModelRepository();
+        $saved = $repository->save(SupplierModelDefinition::fromArray(SupplierModelDefinitionTest::example()));
+        $row = \CatalogAssistant\Model\SupplierModelQuery::create()->findPk($saved->id);
+        $row->setSettings(null)->save();
+
+        $found = $repository->find($saved->id);
+
+        self::assertSame(0.8, $found->certaintyThreshold);
+        self::assertNull($found->defaultCategory);
+        self::assertSame([], $found->categoryExclusions);
+        self::assertSame('rewrite', $found->writing->mode->value);
+    }
+
     public function testSavingAgainUnderTheSameIdUpdatesTheModelAndKeepsItsLinkToAProfile(): void
     {
         $repository = new SupplierModelRepository();

@@ -24,11 +24,14 @@ use Symfony\Component\DependencyInjection\Attribute\Exclude;
 #[Exclude]
 final readonly class SupplierModelDefinition
 {
+    private const FEATURE_ORIGINS = ['ai', 'mapping', 'merchant'];
+
     /**
-     * @param list<string>                                                                                                                $headers      normalised headers of the main file
-     * @param list<FileDefinition>                                                                                                        $files        the first one is the main file
-     * @param array<string, mixed>                                                                                                        $profile      CsvImporter profile, version 2
-     * @param array{families: array<string, string>, attributeValues: array<string, array<string, string>>, units: array<string, string>} $dictionaries
+     * @param list<string>                                                                                                                                                                                                                                                                                                                                                        $headers            normalised headers of the main file
+     * @param list<FileDefinition>                                                                                                                                                                                                                                                                                                                                                $files              the first one is the main file
+     * @param array<string, mixed>                                                                                                                                                                                                                                                                                                                                                $profile            CsvImporter profile, version 2
+     * @param array{families: array<string, string>, attributeValues: array<string, array<string, string>>, units: array<string, string>, references: array<string, string>, features: array<string, array{keep: bool, featureId: ?int, names: array<string, string>, separator: ?string, values: array<string, array<string, string>>, templateIds: list<int>, origin: string}>} $dictionaries
+     * @param list<string>                                                                                                                                                                                                                                                                                                                                                        $categoryExclusions names of shop categories that are never proposed
      */
     public function __construct(
         public string $name,
@@ -42,6 +45,10 @@ final readonly class SupplierModelDefinition
         public string $instruction,
         public ?int $id = null,
         public ?int $profileId = null,
+        public float $certaintyThreshold = 0.8,
+        public ?string $defaultCategory = null,
+        public array $categoryExclusions = [],
+        public WritingSettings $writing = new WritingSettings(),
     ) {
         if ('' === trim($name) || mb_strlen($name) > 100) {
             throw new InvalidSupplierModel('The name of a supplier model holds 1 to 100 characters');
@@ -65,6 +72,18 @@ final readonly class SupplierModelDefinition
 
         if (!\is_array($profile['columns'] ?? null)) {
             throw new InvalidSupplierModel('The profile of a supplier model holds its columns in "columns"');
+        }
+
+        if (!is_finite($certaintyThreshold) || $certaintyThreshold <= 0.0 || $certaintyThreshold > 1.0) {
+            throw new InvalidSupplierModel('The certainty threshold is a number above 0 and up to 1');
+        }
+
+        if (null !== $defaultCategory && '' === trim($defaultCategory)) {
+            throw new InvalidSupplierModel('The default category is a category path, or nothing');
+        }
+
+        if (!array_is_list($categoryExclusions) || !self::isTextList($categoryExclusions)) {
+            throw new InvalidSupplierModel('The category exclusions are a list of category names');
         }
     }
 
@@ -99,6 +118,29 @@ final readonly class SupplierModelDefinition
         }
 
         $normalizer = new HeaderNormalizer();
+        $writing = $data['writing'] ?? [];
+
+        if (!\is_array($writing)) {
+            throw new InvalidSupplierModel('"writing" is an object');
+        }
+
+        $threshold = $data['certaintyThreshold'] ?? 0.8;
+
+        if (!\is_int($threshold) && !\is_float($threshold)) {
+            throw new InvalidSupplierModel('The certainty threshold is a number above 0 and up to 1');
+        }
+
+        $defaultCategory = $data['defaultCategory'] ?? null;
+
+        if (null !== $defaultCategory && !\is_string($defaultCategory)) {
+            throw new InvalidSupplierModel('The default category is a category path, or nothing');
+        }
+
+        $exclusions = $data['categoryExclusions'] ?? [];
+
+        if (!\is_array($exclusions) || !array_is_list($exclusions) || !self::isTextList($exclusions)) {
+            throw new InvalidSupplierModel('The category exclusions are a list of category names');
+        }
 
         return new self(
             (string) ($data['name'] ?? ''),
@@ -112,6 +154,10 @@ final readonly class SupplierModelDefinition
             (string) ($data['instruction'] ?? ''),
             $id,
             $profileId,
+            (float) $threshold,
+            $defaultCategory,
+            $exclusions,
+            WritingSettings::fromArray($writing),
         );
     }
 
@@ -127,6 +173,10 @@ final readonly class SupplierModelDefinition
             'joinKey' => $this->joinKey,
             'decimalSeparator' => $this->decimalSeparator,
             'files' => array_map(static fn (FileDefinition $file): array => $file->toArray(), $this->files),
+            'certaintyThreshold' => $this->certaintyThreshold,
+            'defaultCategory' => $this->defaultCategory,
+            'categoryExclusions' => $this->categoryExclusions,
+            'writing' => $this->writing->toArray(),
             'dictionaries' => $this->dictionaries,
             'instruction' => $this->instruction,
             'profile' => $this->profile,
@@ -145,25 +195,102 @@ final readonly class SupplierModelDefinition
 
     public function withProfileId(?int $profileId): self
     {
-        return new self($this->name, $this->version, $this->headers, $this->files, $this->joinKey, $this->decimalSeparator, $this->profile, $this->dictionaries, $this->instruction, $this->id, $profileId);
+        return new self($this->name, $this->version, $this->headers, $this->files, $this->joinKey, $this->decimalSeparator, $this->profile, $this->dictionaries, $this->instruction, $this->id, $profileId, $this->certaintyThreshold, $this->defaultCategory, $this->categoryExclusions, $this->writing);
+    }
+
+    /**
+     * Replaces keys of the first level of the model. A dictionary is replaced as a whole: pass the complete "dictionaries".
+     *
+     * @param array<string, mixed> $data
+     */
+    public function withChanges(array $data): self
+    {
+        return self::fromArray(array_replace($this->toArray(), $data), $this->id, $this->profileId);
     }
 
     /**
      * @param array<mixed> $dictionaries
      *
-     * @return array{families: array<string, string>, attributeValues: array<string, array<string, string>>, units: array<string, string>}
+     * @return array{families: array<string, string>, attributeValues: array<string, array<string, string>>, units: array<string, string>, references: array<string, string>, features: array<string, array{keep: bool, featureId: ?int, names: array<string, string>, separator: ?string, values: array<string, array<string, string>>, templateIds: list<int>, origin: string}>}
      */
     private static function dictionariesFrom(array $dictionaries): array
     {
         $families = $dictionaries['families'] ?? [];
         $attributeValues = $dictionaries['attributeValues'] ?? [];
         $units = $dictionaries['units'] ?? [];
+        $references = $dictionaries['references'] ?? [];
+        $features = $dictionaries['features'] ?? [];
 
-        if (!self::isTextMap($families) || !self::isTextMap($units) || !\is_array($attributeValues) || array_filter($attributeValues, static fn (mixed $values): bool => !self::isTextMap($values)) !== []) {
-            throw new InvalidSupplierModel('The dictionaries "families" and "units" map texts to texts, "attributeValues" maps an attribute to such a map');
+        if (!self::isTextMap($families) || !self::isTextMap($units) || !self::isTextMap($references) || !\is_array($attributeValues) || array_filter($attributeValues, static fn (mixed $values): bool => !self::isTextMap($values)) !== []) {
+            throw new InvalidSupplierModel('The dictionaries "families", "units" and "references" map texts to texts, "attributeValues" maps an attribute to such a map');
         }
 
-        return ['families' => $families, 'attributeValues' => $attributeValues, 'units' => $units];
+        if (!\is_array($features)) {
+            throw new InvalidSupplierModel('The dictionary "features" maps the name of a supplier feature to its description');
+        }
+
+        $normalised = [];
+
+        foreach ($features as $name => $feature) {
+            $normalised[(string) $name] = self::featureFrom((string) $name, $feature);
+        }
+
+        return ['families' => $families, 'attributeValues' => $attributeValues, 'units' => $units, 'references' => $references, 'features' => $normalised];
+    }
+
+    /**
+     * @return array{keep: bool, featureId: ?int, names: array<string, string>, separator: ?string, values: array<string, array<string, string>>, templateIds: list<int>, origin: string}
+     */
+    private static function featureFrom(string $name, mixed $feature): array
+    {
+        $broken = static fn (string $reason): InvalidSupplierModel => new InvalidSupplierModel(\sprintf('The feature "%s" of the dictionaries %s', $name, $reason));
+
+        if ('' === $name || !\is_array($feature)) {
+            throw $broken('is described by an object, under a name that is not empty');
+        }
+
+        $keep = $feature['keep'] ?? false;
+        $featureId = $feature['featureId'] ?? null;
+        $names = $feature['names'] ?? [];
+        $separator = $feature['separator'] ?? null;
+        $values = $feature['values'] ?? [];
+        $templateIds = $feature['templateIds'] ?? [];
+        $origin = $feature['origin'] ?? 'ai';
+
+        if (!\is_bool($keep)) {
+            throw $broken('has a "keep" that is true or false');
+        }
+
+        if (null !== $featureId && (!\is_int($featureId) || $featureId < 1)) {
+            throw $broken('has a "featureId" that is a feature id, or null');
+        }
+
+        if (!self::isTextMap($names)) {
+            throw $broken('has "names" that map a locale to a name');
+        }
+
+        if (null !== $separator && (!\is_string($separator) || '' === $separator)) {
+            throw $broken('has a "separator" that is a text, or null');
+        }
+
+        if (!\is_array($values) || array_filter($values, static fn (mixed $translations): bool => !self::isTextMap($translations)) !== [] || \in_array('', array_map(strval(...), array_keys($values)), true)) {
+            throw $broken('has "values" that map a source value to its translations by locale');
+        }
+
+        if (!\is_array($templateIds) || !array_is_list($templateIds) || array_filter($templateIds, static fn (mixed $id): bool => !\is_int($id) || $id < 1) !== []) {
+            throw $broken('has "templateIds" that are a list of template ids');
+        }
+
+        if (!\in_array($origin, self::FEATURE_ORIGINS, true)) {
+            throw $broken('has an "origin" that is "ai", "mapping" or "merchant"');
+        }
+
+        return ['keep' => $keep, 'featureId' => $featureId, 'names' => $names, 'separator' => $separator, 'values' => $values, 'templateIds' => $templateIds, 'origin' => $origin];
+    }
+
+    private static function isTextList(mixed $value): bool
+    {
+        return \is_array($value) && array_filter($value, static fn (mixed $item): bool => !\is_string($item) || '' === trim($item)) === [];
     }
 
     private static function isTextMap(mixed $value): bool

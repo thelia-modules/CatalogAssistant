@@ -25,6 +25,16 @@
             "keep": ["Couleur", "Matière"]
         }
     ],
+    "certaintyThreshold": 0.8,
+    "defaultCategory": "Équipement",
+    "categoryExclusions": ["Promotions", "Nouveautés", "Marques"],
+    "writing": {
+        "mode": "rewrite",
+        "examples": [
+            "<p>Casque jet en ABS, calotte compacte et écran long. Livré avec une visière amovible.</p>",
+            "<p>Gants d'été en cuir perforé, renforts aux paumes, fermeture par patte auto-agrippante.</p>"
+        ]
+    },
     "dictionaries": {
         "families": {
             "CASQUES JET": "Casques > Jet",
@@ -36,6 +46,32 @@
         },
         "units": {
             "Poids (g)": "g"
+        },
+        "references": {
+            "CA-200": "Casques > Modulables"
+        },
+        "features": {
+            "Color": {
+                "keep": true,
+                "featureId": null,
+                "names": {"fr_FR": "Couleur", "de_DE": "Farbe"},
+                "separator": "|",
+                "values": {
+                    "Black": {"fr_FR": "Noir", "de_DE": "Schwarz"},
+                    "Matte": {"fr_FR": "Mat", "de_DE": "Matt"}
+                },
+                "templateIds": [],
+                "origin": "mapping"
+            },
+            "Width Imperial": {
+                "keep": false,
+                "featureId": null,
+                "names": {},
+                "separator": null,
+                "values": {},
+                "templateIds": [],
+                "origin": "ai"
+            }
         }
     },
     "instruction": "Write in French, in a factual tone, without superlatives. The title is the model name followed by the brand. The short description is one sentence. The description lists the use, then the materials, then the sizes. Never invent a measurement or a certification that the supplier file does not give.",

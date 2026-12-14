@@ -35,6 +35,12 @@ final readonly class SupplierModelRepository
             ->setProfile($this->encode($definition->profile))
             ->setDictionaries($this->encode($definition->dictionaries))
             ->setInstruction($definition->instruction)
+            ->setSettings($this->encode([
+                'certaintyThreshold' => $definition->certaintyThreshold,
+                'defaultCategory' => $definition->defaultCategory,
+                'categoryExclusions' => $definition->categoryExclusions,
+                'writing' => $definition->writing->toArray(),
+            ]))
             ->save();
 
         return $this->toDefinition($row);
@@ -71,7 +77,9 @@ final readonly class SupplierModelRepository
 
     private function toDefinition(SupplierModel $row): SupplierModelDefinition
     {
-        return SupplierModelDefinition::fromArray([
+        $settings = null === $row->getSettings() || '' === $row->getSettings() ? [] : $this->decode($row->getSettings());
+
+        return SupplierModelDefinition::fromArray($settings + [
             'name' => $row->getName(),
             'version' => $row->getVersion(),
             'recognition' => ['headers' => $this->decode($row->getHeaders())],

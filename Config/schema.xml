@@ -21,6 +21,7 @@
         <column name="profile" required="true" type="LONGVARCHAR" />
         <column name="dictionaries" required="true" type="LONGVARCHAR" />
         <column name="instruction" type="LONGVARCHAR" />
+        <column name="settings" type="LONGVARCHAR" />
         <unique name="catalog_assistant_supplier_model_name_unique">
             <unique-column name="name" />
         </unique>
