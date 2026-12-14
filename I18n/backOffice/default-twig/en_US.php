@@ -1,0 +1,26 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * This file is part of the Thelia package.
+ * http://www.thelia.net
+ *
+ * (c) OpenStudio <info@thelia.net>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+return [
+    'The AI budget of the shop is spent for now. Resume once the budget is raised in the AI settings of Thelia, or next month.' => 'The AI budget of the shop is spent for now. Resume once the budget is raised in the AI settings of Thelia, or next month.',
+    'This AI feature is turned off, or no AI connection and model is set up for it. Turn it on and check the connection in the AI settings of Thelia.' => 'This AI feature is turned off, or no AI connection and model is set up for it. Turn it on and check the connection in the AI settings of Thelia.',
+    'The model set up for this AI feature cannot return structured answers. Choose a model that supports structured output in the AI settings of Thelia.' => 'The model set up for this AI feature cannot return structured answers. Choose a model that supports structured output in the AI settings of Thelia.',
+    'Too many AI requests were sent in a short time. Wait a few minutes and try again.' => 'Too many AI requests were sent in a short time. Wait a few minutes and try again.',
+    'The AI provider does not answer right now. Try again in a few minutes.' => 'The AI provider does not answer right now. Try again in a few minutes.',
+    'A safety check of the shop stopped this AI request. Check the content of the supplier file and try again.' => 'A safety check of the shop stopped this AI request. Check the content of the supplier file and try again.',
+    'The AI settings of the shop only allow providers in the European Union, and the connection of this AI feature is not one. Choose another connection, or change that setting, in the AI settings of Thelia.' => 'The AI settings of the shop only allow providers in the European Union, and the connection of this AI feature is not one. Choose another connection, or change that setting, in the AI settings of Thelia.',
+    'The AI answered twice with a result the module could not use. Try again, and tell the person who looks after the shop if it lasts.' => 'The AI answered twice with a result the module could not use. Try again, and tell the person who looks after the shop if it lasts.',
+    'The key of the AI connection cannot be read. Enter it again in the AI settings of Thelia.' => 'The key of the AI connection cannot be read. Enter it again in the AI settings of Thelia.',
+    'The AI could not be reached. Try again, and tell the person who looks after the shop if it lasts.' => 'The AI could not be reached. Try again, and tell the person who looks after the shop if it lasts.',
+];
