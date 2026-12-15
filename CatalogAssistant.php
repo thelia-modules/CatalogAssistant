@@ -14,12 +14,35 @@ declare(strict_types=1);
 
 namespace CatalogAssistant;
 
+use CatalogAssistant\Schedule\PurgeScheduleDefault;
+use CatalogAssistant\Security\AdminResourceSeeder;
+use CatalogAssistant\Security\CatalogAssistantAdminResourcesCompiler;
+use Propel\Runtime\Connection\ConnectionInterface;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ServicesConfigurator;
 use Thelia\Module\BaseModule;
 
 class CatalogAssistant extends BaseModule
 {
     public const DOMAIN_NAME = 'catalogassistant';
+
+    public function postActivation(?ConnectionInterface $con = null): void
+    {
+        (new AdminResourceSeeder())->seed();
+    }
+
+    /**
+     * A site that was active before a right existed only runs this: seeded on activation alone, the right would stay
+     * denied to every profile but the super administrator.
+     */
+    public function update($currentVersion, $newVersion, ?ConnectionInterface $con = null): void
+    {
+        (new AdminResourceSeeder())->seed();
+    }
+
+    public static function getCompilers(): array
+    {
+        return [new CatalogAssistantAdminResourcesCompiler(), new PurgeScheduleDefault()];
+    }
 
     public static function configureServices(ServicesConfigurator $servicesConfigurator): void
     {
