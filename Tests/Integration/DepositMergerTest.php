@@ -282,7 +282,7 @@ final class DepositMergerTest extends IntegrationTestCase
         self::assertStringContainsString('line 3', $built->report->problems[0]);
     }
 
-    public function testACellWrittenTwiceKeepsItsLastValue(): void
+    public function testAColumnTwoFilesGiveStaysTheOneOfTheFirstFileOfTheModel(): void
     {
         $first = $this->writeFile('a.csv', "REF;PRIX\nA1;10\n");
         $second = $this->writeFile('b.csv', "REF;PRIX\nA1;11\n");
@@ -295,7 +295,7 @@ final class DepositMergerTest extends IntegrationTestCase
         $table->export($batch, $path, $report->columns);
         $table->purge($batch);
 
-        self::assertSame([['REF' => 'A1', 'PRIX' => '11']], $this->rowsOf($path));
+        self::assertSame([['REF' => 'A1', 'PRIX' => '10']], $this->rowsOf($path));
     }
 
     public function testAWorkbookTabIsJoinedWithATextFileAndAReferenceStoredAsTextKeepsItsZeros(): void

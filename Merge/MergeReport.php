@@ -35,6 +35,9 @@ final class MergeReport
     /** @var list<string> */
     public array $problems = [];
 
+    /** @var array<string, ColumnCollision> by column name and file that keeps it */
+    private array $collisions = [];
+
     public function addColumn(string $column): void
     {
         if (!\in_array($column, $this->columns, true)) {
@@ -47,5 +50,69 @@ final class MergeReport
         if (\count($this->problems) < self::MAX_PROBLEMS) {
             $this->problems[] = $problem;
         }
+    }
+
+    /**
+     * Cells of a file in wide layout left out because a file merged before it kept the cell.
+     */
+    public function addIgnoredCells(string $column, string $keptBy, string $file, int $cells): void
+    {
+        if ($cells < 1) {
+            return;
+        }
+
+        $slot = $column."\0".$keptBy;
+        $known = $this->collisions[$slot] ?? null;
+
+        $this->collisions[$slot] = new ColumnCollision(
+            $column,
+            $keptBy,
+            self::withFile($known->ignoredFiles ?? [], $file),
+            ($known->ignoredCells ?? 0) + $cells,
+            $known?->featureColumn,
+            $known->featureFiles ?? [],
+            $known->featureCells ?? 0,
+        );
+    }
+
+    /**
+     * Values of a file in long layout that were written in `$featureColumn` because a file in wide layout has the column.
+     */
+    public function addFeatureCells(string $column, string $keptBy, string $file, string $featureColumn, int $cells): void
+    {
+        if ($cells < 1) {
+            return;
+        }
+
+        $slot = $column."\0".$keptBy;
+        $known = $this->collisions[$slot] ?? null;
+
+        $this->collisions[$slot] = new ColumnCollision(
+            $column,
+            $keptBy,
+            $known->ignoredFiles ?? [],
+            $known->ignoredCells ?? 0,
+            $featureColumn,
+            self::withFile($known->featureFiles ?? [], $file),
+            ($known->featureCells ?? 0) + $cells,
+        );
+    }
+
+    /**
+     * @return list<ColumnCollision> in the order the collisions were met
+     */
+    public function collisions(): array
+    {
+        return array_values($this->collisions);
+    }
+
+    /**
+     * @param list<string> $files
+     *
+     * @return list<string>
+     */
+    private static function withFile(array $files, string $file): array
+    {
+        return \in_array($file, $files, true) ? $files : [...$files, $file];
     }
 }

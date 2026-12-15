@@ -38,15 +38,18 @@ final readonly class WorkTable
 
     /**
      * Adds cells to a batch; a cell written twice keeps its last value, or, when the values are joined, holds
-     * every distinct value in the order of the file, separated by the multiple-value separator of the import.
+     * every distinct value in the order of the file, separated by the multiple-value separator of the import, or,
+     * when the existing cells are kept, keeps the first one.
      *
      * @param list<array{0: string, 1: string, 2: string}> $cells article key, column, value
      */
-    public function insert(string $batch, array $cells, bool $joinValues = false): void
+    public function insert(string $batch, array $cells, bool $joinValues = false, bool $keepExisting = false): void
     {
-        $onDuplicate = $joinValues
+        $onDuplicate = $keepExisting
+            ? '`value` = `value`'
+            : ($joinValues
             ? '`value` = IF(LOCATE(CONCAT(\'|\', VALUES(`value`), \'|\'), CONCAT(\'|\', `value`, \'|\')) > 0, `value`, CONCAT(`value`, \'|\', VALUES(`value`)))'
-            : '`value` = VALUES(`value`)';
+            : '`value` = VALUES(`value`)');
 
         $connection = $this->connection();
 
@@ -68,6 +71,44 @@ final readonly class WorkTable
             );
             $statement->execute($parameters);
         }
+    }
+
+    /**
+     * The values the batch already holds for cells, by article key and column joined by a NUL byte.
+     *
+     * @param list<array{0: string, 1: string}> $cells article key, column
+     *
+     * @return array<string, string>
+     */
+    public function existing(string $batch, array $cells): array
+    {
+        $found = [];
+        $connection = $this->connection();
+
+        foreach (array_chunk($cells, self::INSERT_CHUNK) as $chunk) {
+            $keys = array_values(array_unique(array_column($chunk, 0)));
+            $columns = array_values(array_unique(array_column($chunk, 1)));
+            $wanted = [];
+
+            foreach ($chunk as [$key, $column]) {
+                $wanted[$key."\0".$column] = true;
+            }
+
+            $statement = $connection->prepare(\sprintf(
+                'SELECT `article_key`, `column_name`, `value` FROM `catalog_assistant_work_row` WHERE `batch` = ? AND `article_key` IN (%s) AND `column_name` IN (%s)',
+                implode(', ', array_fill(0, \count($keys), '?')),
+                implode(', ', array_fill(0, \count($columns), '?')),
+            ));
+            $statement->execute([$batch, ...$keys, ...$columns]);
+
+            foreach ($statement->fetchAll(\PDO::FETCH_NUM) as [$key, $column, $value]) {
+                if (isset($wanted[$key."\0".$column])) {
+                    $found[$key."\0".$column] = (string) $value;
+                }
+            }
+        }
+
+        return $found;
     }
 
     /**

@@ -22,9 +22,25 @@ use CsvImporter\Reader\SourceRow;
  * Reads each file of a deposit as a stream and writes its cells in the work table: the file in
  * wide layout cell by cell, the file in long layout pivoted so that each retained name is a column.
  * Rows are filtered before they are written. Nothing but one slice of cells is held in memory.
+ *
+ * A column that several files give belongs to the first file of the model that has it (the main file first, then
+ * the others in the order of the model, the files of one definition in the order they are given). The cell of an
+ * article is the one of the first file that has a value for it, whatever the file: a file in wide layout writes its cells
+ * only where the cell is still empty, so an article the first file does not know takes the value of the next file, and
+ * an article repeated in one file keeps its first line. A name of a file in long layout that is the name of such a
+ * column is written in a column of its own, `<name> (feature)`. A cell left out because another value was kept, and a
+ * value written under another column, are counted in the report, with the file that kept the cell and the file that lost.
  */
 final readonly class DepositMerger
 {
+    public const FEATURE_SUFFIX = ' (feature)';
+
+    /**
+     * Prefix of the column name under which the work table remembers which file wrote a cell of a column that several
+     * files give; a header cannot hold a NUL byte, so it never names a real column.
+     */
+    private const ORIGIN_PREFIX = "\0";
+
     public function __construct(
         private WorkTable $table,
         private WorkSourceOpener $opener,
@@ -39,14 +55,68 @@ final readonly class DepositMerger
         $report = new MergeReport();
         $report->addColumn($joinKey);
 
-        foreach ($sources as $source) {
-            $this->mergeFile($batch, $joinKey, $source, $report, $decimalSeparator);
+        $owners = [];
+
+        if ([] !== $sources) {
+            $owners[$joinKey] = $sources[0];
+        }
+
+        if ($this->hasLongFile($sources)) {
+            $this->collectOwners($joinKey, $sources, $decimalSeparator, $owners);
+        }
+
+        $labels = array_map(static fn (DepositSource $source): string => $source->label(), $sources);
+
+        foreach ($sources as $index => $source) {
+            $this->mergeFile($batch, $joinKey, $source, $index, $labels, $report, $decimalSeparator, $owners);
         }
 
         return $report;
     }
 
-    private function mergeFile(string $batch, string $joinKey, DepositSource $source, MergeReport $report, ?string $decimalSeparator): void
+    /**
+     * @param list<DepositSource> $sources
+     */
+    private function hasLongFile(array $sources): bool
+    {
+        foreach ($sources as $source) {
+            if (FileLayout::Long === $source->definition->layout) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The files in long layout need the columns of every file in wide layout, the ones that come after them included:
+     * only the headers are read.
+     *
+     * @param list<DepositSource>          $sources
+     * @param array<string, DepositSource> $owners  column => the first file that gives it
+     */
+    private function collectOwners(string $joinKey, array $sources, ?string $decimalSeparator, array &$owners): void
+    {
+        foreach ($sources as $source) {
+            $definition = $source->definition;
+
+            if (FileLayout::Long === $definition->layout) {
+                continue;
+            }
+
+            foreach ($this->opener->open($source->path, $definition->sheet, $decimalSeparator)->headers() as $header) {
+                if ($header !== $definition->key) {
+                    $owners[$header] ??= $source;
+                }
+            }
+        }
+    }
+
+    /**
+     * @param list<string>                 $labels the name of every file, by position in the merge
+     * @param array<string, DepositSource> $owners column => the first file that gives it
+     */
+    private function mergeFile(string $batch, string $joinKey, DepositSource $source, int $index, array $labels, MergeReport $report, ?string $decimalSeparator, array &$owners): void
     {
         $definition = $source->definition;
         $reader = $this->opener->open($source->path, $definition->sheet, $decimalSeparator);
@@ -54,9 +124,24 @@ final readonly class DepositMerger
         $this->assertHeaders($joinKey, $source, $headers);
         $long = FileLayout::Long === $definition->layout;
 
+        $shared = [];
+        $ignored = [];
+        $renamed = [];
+        $featureCells = [];
+
         if (!$long) {
             foreach ($headers as $header) {
                 $report->addColumn($header === $definition->key ? $joinKey : $header);
+
+                if ($header === $definition->key) {
+                    continue;
+                }
+
+                $owners[$header] ??= $source;
+
+                if ($owners[$header] !== $source) {
+                    $shared[$header] = $owners[$header];
+                }
             }
         }
 
@@ -93,7 +178,7 @@ final readonly class DepositMerger
                 $name = $row->cells[(string) $definition->nameColumn] ?? '';
                 $value = $row->cells[(string) $definition->valueColumn] ?? '';
 
-                if ('' === $name || $name === $joinKey || (null !== $keep && !isset($keep[$name]))) {
+                if ('' === $name || (null !== $keep && !isset($keep[$name]))) {
                     ++$report->namesDropped;
 
                     continue;
@@ -103,27 +188,122 @@ final readonly class DepositMerger
                     continue;
                 }
 
-                $report->addColumn($name);
-                $slice[] = [$key, $name, $value];
+                $column = $renamed[$name] ??= $this->columnOfName($name, $owners);
+
+                if ($column !== $name) {
+                    $featureCells[$name] = ($featureCells[$name] ?? 0) + 1;
+                }
+
+                $report->addColumn($column);
+                $slice[] = [$key, $column, $value];
             } else {
                 $slice[] = [$key, $joinKey, $key];
 
                 foreach ($row->cells as $header => $value) {
-                    if ((string) $header !== $definition->key && '' !== $value) {
-                        $slice[] = [$key, (string) $header, $value];
+                    if ((string) $header === $definition->key || '' === $value) {
+                        continue;
                     }
+
+                    $slice[] = [$key, (string) $header, $value];
                 }
             }
 
             if (\count($slice) >= WorkTable::INSERT_CHUNK) {
-                $report->cellsWritten += \count($slice);
-                $this->table->insert($batch, $slice, $long);
+                $this->flush($batch, $slice, $long, $shared, $index, $labels, $ignored, $report);
                 $slice = [];
             }
         }
 
+        $this->flush($batch, $slice, $long, $shared, $index, $labels, $ignored, $report);
+
+        foreach ($ignored as $cell => $cells) {
+            [$column, $keptBy] = explode("\0", (string) $cell, 2);
+            $report->addIgnoredCells($column, $keptBy, $source->label(), $cells);
+        }
+
+        foreach ($featureCells as $name => $cells) {
+            $report->addFeatureCells((string) $name, $owners[(string) $name]->label(), $source->label(), $renamed[(string) $name], $cells);
+        }
+    }
+
+    /**
+     * @param list<array{0: string, 1: string, 2: string}> $slice
+     * @param array<string, DepositSource>                 $shared  the columns an earlier file gives too, by the first file that gives them
+     * @param list<string>                                 $labels  the name of every file, by position in the merge
+     * @param array<string, int>                           $ignored by column and file that kept the cell: cells left out because the cell held another value
+     */
+    private function flush(string $batch, array $slice, bool $long, array $shared, int $index, array $labels, array &$ignored, MergeReport $report): void
+    {
+        if ([] === $slice) {
+            return;
+        }
+
         $report->cellsWritten += \count($slice);
-        $this->table->insert($batch, $slice, $long);
+
+        if ($long) {
+            $this->table->insert($batch, $slice, true);
+
+            return;
+        }
+
+        $contested = array_values(array_filter($slice, static fn (array $cell): bool => isset($shared[$cell[1]])));
+
+        if ([] !== $contested) {
+            $wanted = [];
+
+            foreach ($contested as [$key, $column]) {
+                $wanted[] = [$key, $column];
+                $wanted[] = [$key, self::ORIGIN_PREFIX.$column];
+            }
+
+            $existing = $this->table->existing($batch, $wanted);
+
+            foreach ($contested as [$key, $column, $value]) {
+                $kept = $existing[$key."\0".$column] ?? null;
+
+                if (null === $kept || $kept === $value) {
+                    continue;
+                }
+
+                $origin = $existing[$key."\0".self::ORIGIN_PREFIX.$column] ?? null;
+
+                if ((string) $index === $origin) {
+                    continue;
+                }
+
+                $keptBy = null === $origin ? $shared[$column]->label() : $labels[(int) $origin];
+                $ignored[$column."\0".$keptBy] = ($ignored[$column."\0".$keptBy] ?? 0) + 1;
+            }
+
+            foreach ($contested as [$key, $column]) {
+                if (!isset($existing[$key."\0".$column])) {
+                    $slice[] = [$key, self::ORIGIN_PREFIX.$column, (string) $index];
+                }
+            }
+        }
+
+        $this->table->insert($batch, $slice, false, true);
+    }
+
+    /**
+     * The column a name of a file in long layout is written in: its own name, unless a file in wide layout has a column
+     * of that name (the key included), in which case the characteristic is a column apart.
+     *
+     * @param array<string, DepositSource> $owners
+     */
+    private function columnOfName(string $name, array $owners): string
+    {
+        if (!isset($owners[$name])) {
+            return $name;
+        }
+
+        $column = $name.self::FEATURE_SUFFIX;
+
+        while (isset($owners[$column])) {
+            $column .= self::FEATURE_SUFFIX;
+        }
+
+        return $column;
     }
 
     /**
