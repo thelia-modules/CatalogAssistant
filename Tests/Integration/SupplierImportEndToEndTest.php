@@ -22,12 +22,14 @@ use CatalogAssistant\Merge\WorkFileBuilder;
 use CatalogAssistant\Merge\WorkFileStore;
 use CatalogAssistant\Merge\WorkTable;
 use CatalogAssistant\Profile\ProfileGenerator;
+use CatalogAssistant\Sheet\Review\SheetCorrection;
 use CatalogAssistant\Sheet\SheetStateRepository;
 use CatalogAssistant\Sheet\SheetStatus;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
 use CatalogAssistant\Supplier\SupplierModelRepository;
 use CatalogAssistant\Tests\TemporaryDirectory;
 use CatalogAssistant\Tests\Unit\Supplier\SupplierModelDefinitionTest;
+use CatalogAssistant\Writing\ShopLanguages;
 use CsvImporter\Admin\ImageArchiveExtractor;
 use CsvImporter\Admin\UploadStore;
 use CsvImporter\Import\CatalogImportRunner;
@@ -42,6 +44,9 @@ use CsvImporter\Rule\RuleSetFactory;
 use OpenSpout\Common\Entity\Cell;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Writer\XLSX\Writer;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+use Thelia\Domain\Catalog\Product\ProductFacade;
+use Thelia\Model\Brand;
 use Thelia\Model\Lang;
 use Thelia\Model\Map\ProductTableMap;
 use Thelia\Model\ProductI18nQuery;
@@ -79,7 +84,7 @@ final class SupplierImportEndToEndTest extends IntegrationTestCase
     /**
      * The example model, read from CSV files (it names a workbook) and writing its texts in the default language of the shop.
      */
-    private function model(bool $workbook = false): SupplierModelDefinition
+    private function model(bool $workbook = false, array $extraColumns = []): SupplierModelDefinition
     {
         $model = SupplierModelDefinitionTest::example();
 
@@ -90,6 +95,7 @@ final class SupplierImportEndToEndTest extends IntegrationTestCase
 
         $profile = json_decode(str_replace('fr_FR', Lang::getDefaultLanguage()->getLocale(), (string) json_encode($model['profile'])), true, 32, \JSON_THROW_ON_ERROR);
         $profile['columns']['Descriptif'] = ['field' => 'description', 'locale' => Lang::getDefaultLanguage()->getLocale()];
+        $profile['columns'] += $extraColumns;
         $model['profile'] = $profile;
 
         return (new SupplierModelRepository())->save(SupplierModelDefinition::fromArray($model));
@@ -250,6 +256,96 @@ final class SupplierImportEndToEndTest extends IntegrationTestCase
 
         $warnings = array_map(static fn ($line): string => (string) $line->getMessage(), $this->lines($job, 'warning'));
         self::assertCount(3, array_filter($warnings, static fn (string $warning): bool => str_contains($warning, 'The field %field was kept') && str_contains($warning, 'manually edited')), 'each line of the product reads the refusal');
+    }
+
+    private function correction(): SheetCorrection
+    {
+        $container = static::getContainer();
+
+        return new SheetCorrection($container->get(ProductFacade::class), new SheetStateRepository(), new SupplierModelRepository(), new ShopLanguages(), $container->get(EventDispatcherInterface::class));
+    }
+
+    /**
+     * @return list<string> a deposit whose tariff names a template for the products
+     */
+    private function templatedDeposit(string $tag, string $template): array
+    {
+        $line = static fn (string $reference, string $size): string => implode(';', [$reference, 'CASQUE JET ABS', 'CASQUES JET', 'Acme', '40,00', '5', '1250', '', $size, 'Jet helmet in ABS', $template]);
+
+        $features = $this->deposit($tag)[1];
+
+        return [
+            $this->writeFile("acme_tarif_$tag.csv", implode("\n", [self::TARIFF_HEADER.';Gabarit', $line('CA-100-S', 'S'), $line('CA-100-M', 'M')])."\n"),
+            $features,
+        ];
+    }
+
+    private function brandOf(int $productId): ?int
+    {
+        ProductTableMap::clearInstancePool();
+
+        return ProductQuery::create()->findPk($productId)->getBrandId();
+    }
+
+    private function keptWarnings(CsvImporterJob $job, string $field): int
+    {
+        return \count(array_filter(
+            array_map(static fn ($line): string => (string) $line->getMessage(), $this->lines($job, 'warning')),
+            static fn (string $warning): bool => str_contains($warning, 'The field %field was kept') && str_contains($warning, '"%field":"'.$field.'"') && str_contains($warning, 'manually edited'),
+        ));
+    }
+
+    public function testABrandCorrectedByHandSurvivesTheNextImportAndAFileThatDidNotChangeRaisesNoAlert(): void
+    {
+        $model = $this->model();
+        $this->import($model, $this->deposit('a'), false);
+        $product = $this->product();
+        $imported = $this->brandOf($product->getId());
+        self::assertNotNull($imported);
+        self::assertNotNull((new FingerprintRepository())->find($product->getId(), null, 'brand', null, null), 'the import keeps the fingerprint of the brand it wrote');
+
+        $unchanged = $this->import($model, $this->deposit('b'), false);
+
+        self::assertSame('done', $unchanged->getStatus(), (string) $unchanged->getError());
+        self::assertSame([], $this->lines($unchanged, 'warning'), 'nothing was corrected: nothing is refused');
+        self::assertSame($imported, $this->brandOf($product->getId()));
+
+        $corrected = (new Brand())->setVisible(1)->setLocale('fr_FR')->setTitle('Corrected brand');
+        $corrected->save();
+        $this->correction()->brand($product->getId(), $corrected->getId());
+
+        $job = $this->import($model, $this->deposit('c'), false);
+
+        self::assertSame('done', $job->getStatus(), (string) $job->getError());
+        self::assertSame($corrected->getId(), $this->brandOf($product->getId()), 'the correction is kept');
+        self::assertGreaterThan(0, $this->keptWarnings($job, 'brand'));
+    }
+
+    public function testAProductTakenOutOfItsTemplateByHandStaysOutAndAFileThatDidNotChangeRaisesNoAlert(): void
+    {
+        $model = $this->model(false, ['Gabarit' => ['field' => 'template']]);
+        $this->import($model, $this->templatedDeposit('a', 'Helmets'), false);
+        $product = $this->product();
+        ProductTableMap::clearInstancePool();
+        $template = ProductQuery::create()->findPk($product->getId())->getTemplateId();
+        self::assertNotNull($template);
+        self::assertNotNull((new FingerprintRepository())->find($product->getId(), null, 'template', null, null), 'the import keeps the fingerprint of the template it wrote');
+
+        $unchanged = $this->import($model, $this->templatedDeposit('b', 'Helmets'), false);
+
+        self::assertSame('done', $unchanged->getStatus(), (string) $unchanged->getError());
+        self::assertSame([], $this->lines($unchanged, 'warning'));
+
+        $this->correction()->template($product->getId(), null);
+        ProductTableMap::clearInstancePool();
+        self::assertNull(ProductQuery::create()->findPk($product->getId())->getTemplateId());
+
+        $job = $this->import($model, $this->templatedDeposit('c', 'Helmets'), false);
+
+        self::assertSame('done', $job->getStatus(), (string) $job->getError());
+        ProductTableMap::clearInstancePool();
+        self::assertNull(ProductQuery::create()->findPk($product->getId())->getTemplateId(), 'the correction is kept');
+        self::assertGreaterThan(0, $this->keptWarnings($job, 'template'));
     }
 
     public function testADescriptionNobodyTouchedFollowsTheFile(): void

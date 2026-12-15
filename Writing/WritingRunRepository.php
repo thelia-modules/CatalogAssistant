@@ -81,6 +81,17 @@ final readonly class WritingRunRepository
         return WritingRunQuery::create()->findPk($runId);
     }
 
+    /**
+     * The most recent run of the model, the one created last.
+     */
+    public function latestOfModel(int $supplierModelId): ?WritingRun
+    {
+        return WritingRunQuery::create()
+            ->filterBySupplierModelId($supplierModelId)
+            ->orderById(Criteria::DESC)
+            ->findOne();
+    }
+
     private static function now(): string
     {
         return (new \DateTimeImmutable())->format('Y-m-d H:i:s');

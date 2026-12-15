@@ -88,6 +88,16 @@ final readonly class WritingLauncher
     }
 
     /**
+     * Where the last run of the model stands, whatever its state; null when the model never had one.
+     */
+    public function latestOfModel(int $supplierModelId): ?WritingProgress
+    {
+        $run = $this->runs->latestOfModel($supplierModelId);
+
+        return null === $run ? null : $this->runs->progress($run->getId());
+    }
+
+    /**
      * @param list<string> $extraLocales
      *
      * @return list<string>

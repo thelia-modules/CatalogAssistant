@@ -39,7 +39,7 @@ use Thelia\Model\ProductQuery;
  */
 final readonly class ManualEditGuard implements EventSubscriberInterface
 {
-    public const GUARDED_FIELDS = ['title', 'chapo', 'description', 'meta_title', 'meta_description', 'meta_keywords', 'feature', 'category'];
+    public const GUARDED_FIELDS = ['title', 'chapo', 'description', 'meta_title', 'meta_description', 'meta_keywords', 'feature', 'category', 'brand', 'template'];
     public const REFUSAL = 'manually edited';
     public const WRITTEN_BY_THE_ASSISTANT = 'written by the assistant';
 

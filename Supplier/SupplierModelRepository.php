@@ -14,8 +14,18 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Supplier;
 
+use CatalogAssistant\Analysis\Run\AnalysisRunRepository;
+use CatalogAssistant\FeatureReference\Run\FeatureRunRepository;
+use CatalogAssistant\Model\Map\SupplierModelTableMap;
 use CatalogAssistant\Model\SupplierModel;
 use CatalogAssistant\Model\SupplierModelQuery;
+use CatalogAssistant\Writing\WritingRunRepository;
+use CatalogAssistant\Writing\WritingStatus;
+use CsvImporter\Model\CsvImporterProfileQuery;
+use CsvImporter\Model\Map\CsvImporterJobTableMap;
+use CsvImporter\Model\Map\CsvImporterProfileTableMap;
+use Propel\Runtime\Connection\ConnectionInterface;
+use Propel\Runtime\Propel;
 
 final readonly class SupplierModelRepository
 {
@@ -46,6 +56,54 @@ final readonly class SupplierModelRepository
         return $this->toDefinition($row);
     }
 
+    /**
+     * Deletes the model with what hangs from it (analysis series, review marks, writing runs and sheets, costs, feature
+     * proposals go with it, the state of the sheets loses its model). The CsvImporter profile it was linked to goes too,
+     * in the same transaction: kept, it would let an import started from CsvImporter write over what the merchant
+     * corrected by hand, since the guard of the corrections only knows the profiles of a model. The jobs that used the
+     * profile are kept, without profile.
+     *
+     * The row is locked first: a run created meanwhile has to take a lock on its parent row, so it waits for this
+     * transaction instead of slipping in between the check and the delete.
+     *
+     * @throws ModelInUse
+     */
+    public function delete(int $id): void
+    {
+        $connection = Propel::getConnection();
+        $connection->beginTransaction();
+        $inUse = false;
+
+        try {
+            $locked = $connection->prepare('SELECT `id`, `profile_id` FROM `catalog_assistant_supplier_model` WHERE `id` = ? FOR UPDATE');
+            $locked->execute([$id]);
+            $found = $locked->fetch(\PDO::FETCH_ASSOC);
+
+            if (\is_array($found)) {
+                $profileId = null === $found['profile_id'] || '' === $found['profile_id'] ? null : (int) $found['profile_id'];
+                $inUse = $this->isInUse($id, $profileId);
+
+                if (!$inUse) {
+                    SupplierModelQuery::create()->filterById($id)->delete($connection);
+                    SupplierModelTableMap::clearInstancePool();
+                    $this->deleteProfile($connection, $profileId);
+                }
+            }
+
+            // A refusal writes nothing: the transaction ends the normal way, so that a caller that already holds one
+            // is not left with a transaction that can no longer commit.
+            $connection->commit();
+        } catch (\Throwable $exception) {
+            $connection->rollBack();
+
+            throw $exception;
+        }
+
+        if ($inUse) {
+            throw ModelInUse::of($id);
+        }
+    }
+
     public function find(int $id): ?SupplierModelDefinition
     {
         $row = SupplierModelQuery::create()->findPk($id);
@@ -73,6 +131,59 @@ final readonly class SupplierModelRepository
     public function all(): array
     {
         return array_map($this->toDefinition(...), SupplierModelQuery::create()->orderByName()->find()->getData());
+    }
+
+    /**
+     * A model is in use while a writing run or an analysis run of one of its deposits waits or runs with a worker still
+     * beating (a run that says it runs and has not beaten for too long lost its worker and holds nothing), or while an
+     * import started from one of its deposits, or with its import profile, waits or runs.
+     */
+    private function isInUse(int $id, ?int $profileId): bool
+    {
+        $writingLimit = WritingRunRepository::staleLimit();
+        $analysisLimit = AnalysisRunRepository::staleLimit();
+        $featureLimit = FeatureRunRepository::staleLimit();
+        $statement = Propel::getConnection()->prepare(
+            'SELECT'
+            .' EXISTS(SELECT 1 FROM `catalog_assistant_writing_run` WHERE `supplier_model_id` = :model'
+            .' AND (`status` = :queued OR (`status` = :running AND `heartbeat_at` IS NOT NULL AND `heartbeat_at` >= :writing_limit)))'
+            .' OR EXISTS(SELECT 1 FROM `catalog_assistant_analysis_run` AS `analysis`'
+            .' INNER JOIN `catalog_assistant_deposit` AS `deposit` ON `deposit`.`id` = `analysis`.`deposit_id`'
+            .' WHERE `deposit`.`supplier_model_id` = :model'
+            .' AND (`analysis`.`status` = :queued OR (`analysis`.`status` = :running AND `analysis`.`heartbeat_at` IS NOT NULL AND `analysis`.`heartbeat_at` >= :analysis_limit)))'
+            .' OR EXISTS(SELECT 1 FROM `catalog_assistant_feature_run` WHERE `supplier_model_id` = :model'
+            .' AND (`status` = :queued OR (`status` = :running AND `heartbeat_at` IS NOT NULL AND `heartbeat_at` >= :feature_limit)))'
+            .' OR EXISTS(SELECT 1 FROM `catalog_assistant_deposit` AS `deposit`'
+            .' INNER JOIN `csv_importer_job` AS `job` ON `job`.`id` = `deposit`.`import_job_id`'
+            .' WHERE `deposit`.`supplier_model_id` = :model AND `job`.`status` IN (:queued, :running))'
+            .' OR EXISTS(SELECT 1 FROM `csv_importer_job` AS `profile_job`'
+            .' WHERE `profile_job`.`profile_id` = :profile AND `profile_job`.`status` IN (:queued, :running))',
+        );
+        $statement->execute([
+            'model' => $id,
+            'profile' => $profileId,
+            'queued' => WritingStatus::Queued->value,
+            'running' => WritingStatus::Running->value,
+            'writing_limit' => $writingLimit,
+            'analysis_limit' => $analysisLimit,
+            'feature_limit' => $featureLimit,
+        ]);
+
+        return 1 === (int) $statement->fetchColumn();
+    }
+
+    /**
+     * Only the profile no other model points at: a model never shares its profile, the check keeps a hand-made link safe.
+     */
+    private function deleteProfile(ConnectionInterface $connection, ?int $profileId): void
+    {
+        if (null === $profileId || SupplierModelQuery::create()->filterByProfileId($profileId)->exists($connection)) {
+            return;
+        }
+
+        CsvImporterProfileQuery::create()->filterById($profileId)->delete($connection);
+        CsvImporterProfileTableMap::clearInstancePool();
+        CsvImporterJobTableMap::clearInstancePool();
     }
 
     private function toDefinition(SupplierModel $row): SupplierModelDefinition
