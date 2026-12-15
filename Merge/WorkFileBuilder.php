@@ -42,20 +42,21 @@ final readonly class WorkFileBuilder
     /**
      * @param list<string>                                         $paths   the files of the deposit
      * @param array<string, \Closure(array<string, string>): bool> $filters by role of file: false leaves the row out
+     * @param array<string, string>                                $names   the name a file is known by, by path: the name patterns of the model are matched against it, and a file not listed is matched by its own name
      */
-    public function build(SupplierModelDefinition $model, array $paths, array $filters = []): BuiltDeposit
+    public function build(SupplierModelDefinition $model, array $paths, array $filters = [], array $names = []): BuiltDeposit
     {
         $sources = [];
 
         foreach ($model->files as $definition) {
-            $matching = array_values(array_filter($paths, static fn (string $path): bool => null === $definition->pattern || SupplierRecognizer::matches($definition->pattern, $path)));
+            $matching = array_values(array_filter($paths, static fn (string $path): bool => null === $definition->pattern || SupplierRecognizer::matches($definition->pattern, $names[$path] ?? $path)));
 
             if ([] === $matching) {
                 throw new InvalidSupplierModel(\sprintf('No file of the deposit matches "%s"', (string) $definition->pattern));
             }
 
             foreach ($matching as $path) {
-                $sources[] = new DepositSource($path, $definition, $filters[$definition->role] ?? null);
+                $sources[] = new DepositSource($path, $definition, $filters[$definition->role] ?? null, $names[$path] ?? null);
             }
         }
 

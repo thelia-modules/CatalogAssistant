@@ -68,7 +68,7 @@ final readonly class DepositMerger
 
             if (null !== $row->problem) {
                 ++$report->rowsUnreadable;
-                $report->addProblem(\sprintf('%s line %d: %s', basename($source->path), $row->lineNumber, $this->describe($row)));
+                $report->addProblem(\sprintf('%s line %d: %s', $source->label(), $row->lineNumber, $this->describe($row)));
 
                 continue;
             }
@@ -140,12 +140,12 @@ final readonly class DepositMerger
 
         foreach ($needed as $column) {
             if (!\in_array($column, $headers, true)) {
-                throw new InvalidSupplierModel(\sprintf('The file "%s" has no column "%s"', basename($source->path), $column));
+                throw new InvalidSupplierModel(\sprintf('The file "%s" has no column "%s"', $source->label(), $column));
             }
         }
 
         if (FileLayout::Wide === $definition->layout && $joinKey !== $definition->key && \in_array($joinKey, $headers, true)) {
-            throw new InvalidSupplierModel(\sprintf('The file "%s" has a column "%s", which is the name of the join key', basename($source->path), $joinKey));
+            throw new InvalidSupplierModel(\sprintf('The file "%s" has a column "%s", which is the name of the join key', $source->label(), $joinKey));
         }
     }
 

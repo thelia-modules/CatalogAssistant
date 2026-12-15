@@ -111,4 +111,28 @@ final class FileSamplerTest extends TestCase
         self::assertSame(['Reference'], array_column(StrayLines::detect($secondHeader, 'REF'), 'value'));
         self::assertSame([], StrayLines::detect($plain, 'REF'));
     }
+
+    public function testABoundedSampleReadsNoMoreRowsThanTheBound(): void
+    {
+        $lines = array_map(static fn (int $number): string => \sprintf('R%d;Name %d;F%d;%s', $number, $number, $number % 5, $number <= 200 ? 'early' : 'late'), range(1, 1000));
+        $path = $this->writeFile('file.csv', "REF;NAME;FAMILY;NOTE\n".implode("\n", $lines)."\n");
+        $sampler = new FileSampler($this->opener());
+
+        $bounded = $sampler->sample(new DepositInput($path, 'file.csv'), null, null, 200);
+        $whole = $sampler->sample(new DepositInput($path, 'file.csv'));
+
+        self::assertSame(200, $bounded->rowCount, 'the rows read, not the size of the file');
+        self::assertSame(['early'], array_values(array_unique(array_map(static fn (array $row): string => $row['cells']['NOTE'], $bounded->rows))), 'nothing past the bound is in the sample');
+        self::assertSame(1000, $whole->rowCount, 'without a bound the analysis reads the file as before');
+        self::assertContains('late', array_map(static fn (array $row): string => $row['cells']['NOTE'], $whole->rows));
+        self::assertSame($bounded->headers, $whole->headers);
+    }
+
+    public function testABoundBiggerThanTheFileChangesNothing(): void
+    {
+        $path = $this->writeFile('file.csv', "REF;NAME;FAMILY;NOTE\nR1;A;F1;x\nR2;B;F2;y\n");
+        $sampler = new FileSampler($this->opener());
+
+        self::assertEquals($sampler->sample(new DepositInput($path, 'file.csv')), $sampler->sample(new DepositInput($path, 'file.csv'), null, null, 200));
+    }
 }

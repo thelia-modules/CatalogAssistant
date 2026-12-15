@@ -249,6 +249,18 @@ final class DepositMergerTest extends IntegrationTestCase
         self::assertSame(0, WorkRowQuery::create()->count());
     }
 
+    public function testTheMessagesOfAFileStoredUnderAGeneratedNameCiteTheNameItWasDroppedUnder(): void
+    {
+        $stored = $this->writeFile('9f2c41.csv', "REFERENCE;PRIX\nA1;10\n");
+
+        try {
+            $this->builder()->build($this->model($this->wide('price', 'tarif.csv')), [$stored], [], [$stored => 'tarif.csv']);
+            self::fail('The key column is missing');
+        } catch (InvalidSupplierModel $invalid) {
+            self::assertStringContainsString('The file "tarif.csv" has no column "REF"', $invalid->getMessage());
+        }
+    }
+
     public function testAFileOfTheDepositThatNoPatternMatchesIsRefused(): void
     {
         $tarif = $this->writeFile('tarif.csv', "REF;PRIX\nA1;10\n");

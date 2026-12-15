@@ -75,7 +75,7 @@ CREATE TABLE `catalog_assistant_sheet_state`
     PRIMARY KEY (`id`),
     UNIQUE INDEX `catalog_assistant_sheet_state_product_unique` (`product_id`),
     INDEX `idx_catalog_assistant_sheet_state_state` (`state`),
-    INDEX `fi_catalog_assistant_sheet_state_model` (`supplier_model_id`),
+    INDEX `idx_catalog_assistant_sheet_state_model_state` (`supplier_model_id`, `state`),
     CONSTRAINT `fk_catalog_assistant_sheet_state_product`
         FOREIGN KEY (`product_id`)
         REFERENCES `product` (`id`)
@@ -314,6 +314,104 @@ CREATE TABLE `catalog_assistant_feature_reference_proposal`
     CONSTRAINT `fk_catalog_assistant_feature_reference_proposal_model`
         FOREIGN KEY (`supplier_model_id`)
         REFERENCES `catalog_assistant_supplier_model` (`id`)
+        ON UPDATE CASCADE
+        ON DELETE CASCADE
+) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_general_ci' ROW_FORMAT=DYNAMIC;
+
+-- ---------------------------------------------------------------------
+-- catalog_assistant_deposit
+-- ---------------------------------------------------------------------
+
+DROP TABLE IF EXISTS `catalog_assistant_deposit`;
+
+CREATE TABLE `catalog_assistant_deposit`
+(
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `supplier_model_id` INTEGER,
+    `model_name` VARCHAR(100),
+    `files` TEXT NOT NULL,
+    `simulation_job_id` INTEGER,
+    `simulation_fingerprint` VARCHAR(64),
+    `simulated_at` TIMESTAMP NULL,
+    `import_job_id` INTEGER,
+    `admin_id` INTEGER,
+    `created_at` TIMESTAMP NULL,
+    `updated_at` TIMESTAMP NULL,
+    PRIMARY KEY (`id`),
+    INDEX `idx_catalog_assistant_deposit_created_at` (`created_at`),
+    INDEX `fi_catalog_assistant_deposit_model` (`supplier_model_id`),
+    CONSTRAINT `fk_catalog_assistant_deposit_model`
+        FOREIGN KEY (`supplier_model_id`)
+        REFERENCES `catalog_assistant_supplier_model` (`id`)
+        ON UPDATE CASCADE
+        ON DELETE SET NULL
+) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_general_ci' ROW_FORMAT=DYNAMIC;
+
+-- ---------------------------------------------------------------------
+-- catalog_assistant_analysis_run
+-- ---------------------------------------------------------------------
+
+DROP TABLE IF EXISTS `catalog_assistant_analysis_run`;
+
+CREATE TABLE `catalog_assistant_analysis_run`
+(
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `deposit_id` INTEGER NOT NULL,
+    `status` VARCHAR(16) NOT NULL,
+    `locale` VARCHAR(10) NOT NULL,
+    `outcome` TEXT,
+    `error` VARCHAR(255),
+    `error_parameters` TEXT,
+    `retry_later` TINYINT(1) DEFAULT 0 NOT NULL,
+    `owner_token` VARCHAR(64),
+    `heartbeat_at` TIMESTAMP NULL,
+    `admin_id` INTEGER,
+    `series_id` INTEGER,
+    `created_at` TIMESTAMP NULL,
+    `updated_at` TIMESTAMP NULL,
+    PRIMARY KEY (`id`),
+    INDEX `idx_catalog_assistant_analysis_run_deposit` (`deposit_id`, `id`),
+    INDEX `idx_catalog_assistant_analysis_run_series` (`series_id`),
+    CONSTRAINT `fk_catalog_assistant_analysis_run_deposit`
+        FOREIGN KEY (`deposit_id`)
+        REFERENCES `catalog_assistant_deposit` (`id`)
+        ON UPDATE CASCADE
+        ON DELETE CASCADE
+) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_general_ci' ROW_FORMAT=DYNAMIC;
+
+-- ---------------------------------------------------------------------
+-- catalog_assistant_feature_run
+-- ---------------------------------------------------------------------
+
+DROP TABLE IF EXISTS `catalog_assistant_feature_run`;
+
+CREATE TABLE `catalog_assistant_feature_run`
+(
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `supplier_model_id` INTEGER NOT NULL,
+    `deposit_id` INTEGER NOT NULL,
+    `locales` TEXT NOT NULL,
+    `status` VARCHAR(16) NOT NULL,
+    `error` VARCHAR(255),
+    `error_parameters` TEXT,
+    `retry_later` TINYINT(1) DEFAULT 0 NOT NULL,
+    `owner_token` VARCHAR(64),
+    `heartbeat_at` TIMESTAMP NULL,
+    `proposal_id` INTEGER,
+    `admin_id` INTEGER,
+    `created_at` TIMESTAMP NULL,
+    `updated_at` TIMESTAMP NULL,
+    PRIMARY KEY (`id`),
+    INDEX `idx_catalog_assistant_feature_run_model` (`supplier_model_id`, `id`),
+    INDEX `idx_catalog_assistant_feature_run_deposit` (`deposit_id`),
+    CONSTRAINT `fk_catalog_assistant_feature_run_model`
+        FOREIGN KEY (`supplier_model_id`)
+        REFERENCES `catalog_assistant_supplier_model` (`id`)
+        ON UPDATE CASCADE
+        ON DELETE CASCADE,
+    CONSTRAINT `fk_catalog_assistant_feature_run_deposit`
+        FOREIGN KEY (`deposit_id`)
+        REFERENCES `catalog_assistant_deposit` (`id`)
         ON UPDATE CASCADE
         ON DELETE CASCADE
 ) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_general_ci' ROW_FORMAT=DYNAMIC;

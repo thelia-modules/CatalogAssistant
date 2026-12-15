@@ -37,9 +37,11 @@ final readonly class FileSampler
     }
 
     /**
+     * @param int|null $maxRows stops reading after this many readable rows: the sample then holds the start of the file and its row count is the number read, not the size of the file; null reads the whole file
+     *
      * @throws \CsvImporter\Reader\UnreadableFileException
      */
-    public function sample(DepositInput $input, ?string $sheet = null, ?string $decimalSeparator = null): FileSample
+    public function sample(DepositInput $input, ?string $sheet = null, ?string $decimalSeparator = null, ?int $maxRows = null): FileSample
     {
         $source = $this->opener->open($input->path, $sheet, $decimalSeparator);
         $headers = $source->headers();
@@ -85,6 +87,10 @@ final readonly class FileSampler
 
             foreach ($cells as $header => $value) {
                 $this->track((string) $header, trim($value), $distinct, $overflowed);
+            }
+
+            if (null !== $maxRows && $rowCount >= $maxRows) {
+                break;
             }
         }
 

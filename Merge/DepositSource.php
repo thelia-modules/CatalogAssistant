@@ -25,11 +25,18 @@ final readonly class DepositSource
 {
     /**
      * @param \Closure(array<string, string>): bool|null $filter receives the cells of a row as read, before any pivot; false leaves the row out
+     * @param string|null                                $name   the name the file is known by when it is not the one of its path, as a deposit stores its files under a generated one
      */
     public function __construct(
         public string $path,
         public FileDefinition $definition,
         public ?\Closure $filter = null,
+        public ?string $name = null,
     ) {
+    }
+
+    public function label(): string
+    {
+        return $this->name ?? basename($this->path);
     }
 }
