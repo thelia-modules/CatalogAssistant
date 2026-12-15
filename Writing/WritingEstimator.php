@@ -56,7 +56,7 @@ final readonly class WritingEstimator
         $translationUnits = \count($extraLocales) + (WritingMode::Translate === $mode ? 1 : 0);
 
         $calls = (WritingMode::Verbatim === $mode ? 0 : (int) ceil($sheets / WritingRunner::WRITING_BATCH_SIZE))
-            + \count($extraLocales) * (int) ceil($sheets / WritingRunner::TRANSLATION_BATCH_SIZE);
+            + \count($extraLocales) * self::translationCalls($sheets);
 
         $cost = $this->cost($supplierModelId, $sheets, $writingUnits, $translationUnits);
 
@@ -103,7 +103,7 @@ final readonly class WritingEstimator
         }
 
         if (null !== $translationPrice && [] !== $extraLocales) {
-            $calls = (int) ceil($sheets / WritingRunner::TRANSLATION_BATCH_SIZE);
+            $calls = self::translationCalls($sheets);
             $input = $answerTokens + $calls * self::ENVELOPE_TOKENS_PER_CALL;
             $total = bcadd($total, bcmul((string) \count($extraLocales), $this->priced($translationPrice, $input, $answerTokens), 10), 10);
         }
@@ -140,5 +140,18 @@ final readonly class WritingEstimator
         );
 
         return bcadd($total, '0.0000005', 6);
+    }
+
+    /**
+     * Each batch of the writing is translated on its own, so a language costs one call per translation batch of
+     * each writing batch, never one per translation batch of all the sheets.
+     */
+    private static function translationCalls(int $sheets): int
+    {
+        $full = intdiv($sheets, WritingRunner::WRITING_BATCH_SIZE);
+        $rest = $sheets % WritingRunner::WRITING_BATCH_SIZE;
+        $perFullBatch = (int) ceil(WritingRunner::WRITING_BATCH_SIZE / WritingRunner::TRANSLATION_BATCH_SIZE);
+
+        return $full * $perFullBatch + (int) ceil($rest / WritingRunner::TRANSLATION_BATCH_SIZE);
     }
 }

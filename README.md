@@ -278,7 +278,7 @@ Quand l'IA est appelée, et quand elle ne l'est pas :
 - Mode `rewrite` : un appel par lot de 5 fiches. Une fiche sans donnée à partir de laquelle écrire va « à vérifier ». Le guide du marchand (`instruction`) et les exemples (`writing.examples`) donnent le style.
 - Mode `translate` : un appel par lot de 5 fiches pour traduire les textes du fichier vers la langue par défaut. Une fiche dont le fichier ne donne aucun texte n'appelle rien.
 - Mode `verbatim` : aucun appel. Les textes du fichier sont écrits après nettoyage.
-- Chaque langue cochée : un appel de traduction par lot de 8 fiches, depuis le texte de la langue par défaut tel qu'il est en base à ce moment. Une fiche sans texte dans la langue par défaut n'est pas traduite.
+- Chaque langue cochée : un appel de traduction par lot de rédaction (5 fiches), depuis le texte de la langue par défaut tel qu'il est en base à ce moment. Une fiche sans texte dans la langue par défaut n'est pas traduite.
 - Une fiche déjà à jour (texte écrit depuis les données actuelles) n'appelle rien : un second import identique, ou qui ne change que des champs sans effet sur les textes, ne coûte rien.
 - Une réponse inutilisable (champ vide, titre SEO de plus de 65 caractères, description SEO de plus de 155, titre de plus de 255) est redemandée une fois. Si un lot de plusieurs fiches échoue encore, les fiches justes sont écrites et chaque fiche fausse est redemandée seule ; celle qui échoue encore passe « à vérifier » avec le motif.
 - Tout appel, échoué compris, est enregistré dans la dépense de l'exécution.

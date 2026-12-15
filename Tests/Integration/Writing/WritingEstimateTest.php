@@ -60,7 +60,18 @@ final class WritingEstimateTest extends IntegrationTestCase
         self::assertSame(10, $estimate->sheets);
         self::assertSame(2, $estimate->languages);
         self::assertSame('0.050000', $estimate->cost);
-        self::assertSame(4, $estimate->calls, 'two calls of five sheets to write, two of eight at most to translate');
+        self::assertSame(4, $estimate->calls, 'two calls of five sheets to write, two to translate, one per batch of the writing');
+    }
+
+    public function testEachLanguageIsTranslatedBatchByBatchOfTheWriting(): void
+    {
+        $model = $this->supplierModel();
+        $this->waitingSheets(8);
+
+        $estimate = $this->launcher(new RecordingBus())->estimate($model->id, ['de_DE']);
+
+        // the 8 sheets are written in a batch of 5 then a batch of 3, and each batch is translated on its own
+        self::assertSame(4, $estimate->calls, 'two calls to write and two to translate, one per batch of the writing');
     }
 
     public function testTheCostOfAKindOfCallThatWasMadeIsMeasuredOnItsOwn(): void
