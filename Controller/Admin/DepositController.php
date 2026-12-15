@@ -72,6 +72,8 @@ final readonly class DepositController
             'models' => $this->models->all(),
             'can_create' => $this->access->can(AccessManager::CREATE),
             'max_files' => DepositStore::MAX_FILES,
+            'max_per_send' => $this->filesPerSend(),
+            'post_max_size' => $this->postMaxSize(),
             'max_file_megabytes' => DepositStore::MAX_FILE_BYTES / 1024 / 1024,
             'max_deposit_megabytes' => DepositStore::MAX_DEPOSIT_BYTES / 1024 / 1024,
             'max_name_length' => DepositStore::MAX_MODEL_NAME_LENGTH,
@@ -83,6 +85,10 @@ final readonly class DepositController
     {
         if ($denied = $this->access->check(AccessManager::CREATE)) {
             return $denied;
+        }
+
+        if ($this->sendIsTooLarge($request)) {
+            return $this->feedback->back($request, 'catalogassistant.deposit.new', [], 'The files sent together are larger than the server accepts (%limit%): send fewer files at a time', ['%limit%' => $this->postMaxSize()]);
         }
 
         if (!$this->feedback->tokenIsValid($request)) {
@@ -97,11 +103,8 @@ final readonly class DepositController
             return $this->feedback->back($request, 'catalogassistant.deposit.new', [], 'Choose a known supplier or give the name of a new one');
         }
 
-        $uploaded = $request->files->get('files');
-        $files = array_values(array_filter(\is_array($uploaded) ? $uploaded : [$uploaded], static fn (mixed $file): bool => $file instanceof UploadedFile));
-
         try {
-            $deposit = $this->store->store($files, $modelId, $name, $this->access->adminId());
+            $deposit = $this->store->store($this->uploadedFiles($request), $modelId, $name, $this->access->adminId());
         } catch (DepositRefused $refused) {
             return $this->feedback->back($request, 'catalogassistant.deposit.new', [], $refused->getMessage(), $refused->parameters);
         }
@@ -127,7 +130,76 @@ final readonly class DepositController
         return $this->screens->render('CatalogAssistant/deposit/show.html.twig', $this->presenter->show($deposit, max(0, $request->query->getInt('round'))) + [
             'can_create' => $this->access->can(AccessManager::CREATE),
             'can_update' => $this->access->can(AccessManager::UPDATE),
+            'files_open' => $this->store->canChangeFiles($id),
+            'max_files' => DepositStore::MAX_FILES,
+            'max_per_send' => $this->filesPerSend(),
+            'post_max_size' => $this->postMaxSize(),
+            'max_file_megabytes' => DepositStore::MAX_FILE_BYTES / 1024 / 1024,
+            'max_deposit_megabytes' => DepositStore::MAX_DEPOSIT_BYTES / 1024 / 1024,
         ]);
+    }
+
+    #[Route('/admin/catalog-assistant/deposit/{id}/files', name: 'catalogassistant.deposit.files.add', methods: ['POST'], requirements: ['id' => '\d+'])]
+    public function addFiles(int $id, Request $request): Response
+    {
+        if ($denied = $this->access->check(AccessManager::CREATE)) {
+            return $denied;
+        }
+
+        if ($this->sendIsTooLarge($request)) {
+            return $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], 'The files sent together are larger than the server accepts (%limit%): send fewer files at a time', ['%limit%' => $this->postMaxSize()]);
+        }
+
+        if (!$this->feedback->tokenIsValid($request)) {
+            return $this->tokenRefused($request, $id);
+        }
+
+        $before = $this->deposits->find($id);
+
+        if (!$before instanceof Deposit) {
+            return $this->feedback->notFound();
+        }
+
+        $uploads = $this->uploadedFiles($request);
+
+        try {
+            $after = $this->store->add($id, $uploads);
+        } catch (DepositRefused $refused) {
+            return $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], $refused->getMessage(), $refused->parameters);
+        }
+
+        $added = \count($after->files) - \count($before->files);
+        $this->access->log(AccessManager::CREATE, \sprintf('Catalog assistant: %d file(s) added to the deposit', $added), $id);
+
+        return $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], '%added% file(s) added, %ignored% identical file(s) already in the deposit left out', ['%added%' => $added, '%ignored%' => \count($uploads) - $added], $added > 0 ? 'success' : 'warning');
+    }
+
+    #[Route('/admin/catalog-assistant/deposit/{id}/files/{index}/delete', name: 'catalogassistant.deposit.files.remove', methods: ['POST'], requirements: ['id' => '\d+', 'index' => '\d+'])]
+    public function removeFile(int $id, int $index, Request $request): Response
+    {
+        if ($denied = $this->access->check(AccessManager::CREATE)) {
+            return $denied;
+        }
+
+        if (!$this->feedback->tokenIsValid($request)) {
+            return $this->tokenRefused($request, $id);
+        }
+
+        if (!$this->deposits->find($id) instanceof Deposit) {
+            return $this->feedback->notFound();
+        }
+
+        $hash = (string) $request->request->get('sha256', '');
+
+        try {
+            $this->store->remove($id, $index, '' === $hash ? null : $hash);
+        } catch (DepositRefused $refused) {
+            return $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], $refused->getMessage(), $refused->parameters);
+        }
+
+        $this->access->log(AccessManager::CREATE, 'Catalog assistant: a file removed from the deposit', $id);
+
+        return $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], 'The file is removed', [], 'success');
     }
 
     #[Route('/admin/catalog-assistant/deposit/{id}/analyse', name: 'catalogassistant.deposit.analyse', methods: ['POST'], requirements: ['id' => '\d+'])]
@@ -225,6 +297,54 @@ final readonly class DepositController
         return $launched['started']
             ? $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], 'The import is running: this page follows it', [], 'success')
             : $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], 'The import is waiting: no worker took it yet', [], 'warning');
+    }
+
+    /**
+     * @return list<UploadedFile>
+     */
+    private function uploadedFiles(Request $request): array
+    {
+        $uploaded = $request->files->get('files');
+
+        return array_values(array_filter(\is_array($uploaded) ? $uploaded : [$uploaded], static fn (mixed $file): bool => $file instanceof UploadedFile));
+    }
+
+    /**
+     * What PHP lets through in one request: more files than this are dropped without a word.
+     */
+    private function filesPerSend(): int
+    {
+        $limit = (int) \ini_get('max_file_uploads');
+
+        return $limit > 0 ? $limit : 20;
+    }
+
+    private function postMaxSize(): string
+    {
+        return (string) \ini_get('post_max_size');
+    }
+
+    /**
+     * A body larger than post_max_size reaches the application empty, token included: said as it is, it is not taken
+     * for a bad token.
+     */
+    private function sendIsTooLarge(Request $request): bool
+    {
+        $limit = self::bytesOf($this->postMaxSize());
+
+        return $limit > 0 && $request->server->getInt('CONTENT_LENGTH') > $limit && [] === $request->request->all() && [] === $request->files->all();
+    }
+
+    private static function bytesOf(string $setting): int
+    {
+        $number = (int) $setting;
+
+        return match (strtolower(substr(trim($setting), -1))) {
+            'g' => $number * 1024 ** 3,
+            'm' => $number * 1024 ** 2,
+            'k' => $number * 1024,
+            default => $number,
+        };
     }
 
     private function tokenRefused(Request $request, int $id): RedirectResponse

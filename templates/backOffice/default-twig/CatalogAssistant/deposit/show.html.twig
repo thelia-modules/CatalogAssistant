@@ -25,16 +25,39 @@
 {% block screen_content %}
     {% import _self as ui %}
 
+    {% set can_change_files = can_create and files_open %}
     <div class="card mb-4" data-testid="catalog-assistant-deposit-files-card">
-        <div class="card-header">{{ 'Deposited files'|trans({}, domain) }}</div>
+        <div class="card-header" data-testid="catalog-assistant-deposit-files-count" data-count="{{ files|length }}">{{ 'Deposited files'|trans({}, domain) }} ({{ files|length }})</div>
         <ul class="list-group list-group-flush">
             {% for file in files %}
-                <li class="list-group-item d-flex justify-content-between" data-testid="catalog-assistant-deposit-file">
+                <li class="list-group-item d-flex justify-content-between align-items-center" data-testid="catalog-assistant-deposit-file">
                     <span class="text-break" data-testid="catalog-assistant-deposit-file-name">{{ file.name }}</span>
-                    <span class="text-muted small">{{ (file.size / 1024)|round(1) }} KB</span>
+                    <span class="d-flex align-items-center gap-3">
+                        <span class="text-muted small">{{ (file.size / 1024)|round(1) }} KB</span>
+                        {% if can_change_files and files|length > 1 %}
+                            <button type="button" class="btn btn-sm btn-outline-danger" data-bs-toggle="modal" data-bs-target="#catalog-assistant-deposit-file-remove-{{ loop.index0 }}" data-testid="catalog-assistant-deposit-file-remove-{{ loop.index0 }}">
+                                <i class="bi bi-trash" aria-hidden="true"></i> {{ 'Remove'|trans({}, domain) }}
+                            </button>
+                        {% endif %}
+                    </span>
                 </li>
             {% endfor %}
         </ul>
+        {% if can_change_files %}
+            <div class="card-body border-top" data-testid="catalog-assistant-deposit-add-card">
+                <form method="post" action="{{ path('catalogassistant.deposit.files.add', {id: deposit.id}) }}" enctype="multipart/form-data" data-testid="catalog-assistant-deposit-add-form">
+                    <input type="hidden" name="_token" value="{{ assignToken() }}">
+                    <label class="form-label" for="catalog-assistant-deposit-add-files">{{ 'Add files'|trans({}, domain) }}</label>
+                    <div class="input-group">
+                        <input class="form-control" type="file" id="catalog-assistant-deposit-add-files" name="files[]" multiple required accept=".csv,.tsv,.txt,.xlsx" data-max-per-send="{{ max_per_send }}" data-testid="catalog-assistant-deposit-add-input">
+                        <button type="submit" class="btn btn-outline-primary" data-testid="catalog-assistant-deposit-add-submit">{{ 'Add the files'|trans({}, domain) }}</button>
+                    </div>
+                    <div class="form-text" data-testid="catalog-assistant-deposit-add-help">{{ 'At most %count% files and %size% in one send: add the others in further sends. A deposit holds %max% files, %file% MB each and %total% MB together at most.'|trans({'%count%': max_per_send, '%size%': post_max_size, '%max%': max_files, '%file%': max_file_megabytes, '%total%': max_deposit_megabytes}, domain) }}</div>
+                </form>
+            </div>
+        {% elseif can_create %}
+            <div class="card-body border-top small text-muted" data-testid="catalog-assistant-deposit-files-fixed">{{ 'The files can no longer be changed: the deposit was analysed, simulated or imported. Make a new deposit for other files.'|trans({}, domain) }}</div>
+        {% endif %}
         <div class="card-footer small text-muted" data-testid="catalog-assistant-deposit-supplier">
             {% if model %}
                 {{ 'Supplier'|trans({}, domain) }} : <strong class="text-break">{{ model.name }}</strong>
@@ -45,6 +68,25 @@
             {% endif %}
         </div>
     </div>
+
+    {% if can_change_files and files|length > 1 %}
+        {% for file in files %}
+            {% set position = loop.index0 %}
+            {% component 'BoConfirmDialog' with {
+                id: 'catalog-assistant-deposit-file-remove-' ~ position,
+                title: 'Remove this file from the deposit?'|trans({}, domain),
+                formAction: path('catalogassistant.deposit.files.remove', {id: deposit.id, index: position}),
+                confirmLabel: 'Remove the file'|trans({}, domain),
+                cancelLabel: 'Cancel'|trans({}, domain),
+                testid: 'catalog-assistant-deposit-file-remove-' ~ position ~ '-dialog',
+            } %}
+                {% block body %}
+                    <p class="mb-0">{{ 'The file "%name%" is taken out of the deposit and deleted from the server.'|trans({'%name%': file.name}, domain) }}</p>
+                    <input type="hidden" name="sha256" value="{{ deposit.files[position].sha256 }}">
+                {% endblock %}
+            {% endcomponent %}
+        {% endfor %}
+    {% endif %}
 
     <div class="card mb-4" data-testid="catalog-assistant-deposit-recognition">
         <div class="card-header">{{ 'What the files look like'|trans({}, domain) }}</div>
@@ -171,6 +213,7 @@
                 {% else %}
                     <p class="text-muted" data-testid="catalog-assistant-deposit-simulation-none">{{ 'Nothing is simulated yet. A simulation changes nothing in the catalog.'|trans({}, domain) }}</p>
                 {% endif %}
+                {% include 'CatalogAssistant/deposit/_merge_collisions.html.twig' %}
                 {% if can_create %}
                     <form method="post" action="{{ path('catalogassistant.deposit.simulate', {id: deposit.id}) }}" class="mb-4" data-testid="catalog-assistant-deposit-simulate-form">
                         <input type="hidden" name="_token" value="{{ assignToken() }}">

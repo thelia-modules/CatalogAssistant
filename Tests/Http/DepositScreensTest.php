@@ -119,14 +119,14 @@ final class DepositScreensTest extends DepositScreenTestCase
         $folders = glob((string) static::getContainer()->getParameter('kernel.project_dir').'/var/catalog-assistant/deposits/*') ?: [];
 
         $files = [];
-        foreach (range(1, 9) as $number) {
+        foreach (range(1, 101) as $number) {
             $files[] = $this->upload('f'.$number.'.csv', "a;b\n1;2\n");
         }
 
-        $this->post('/admin/catalog-assistant/deposit', ['_token' => $token, 'supplier' => 'new', 'model_name' => 'Nine'], ['files' => $files]);
+        $this->post('/admin/catalog-assistant/deposit', ['_token' => $token, 'supplier' => 'new', 'model_name' => 'Too many'], ['files' => $files]);
         self::assertResponseRedirects('/admin/catalog-assistant/deposit');
         $this->client->followRedirect();
-        self::assertStringContainsString('Choose between 1 and 8 files', $this->client->getCrawler()->filter('[data-testid="bo-flash-error"]')->text());
+        self::assertStringContainsString('Choose between 1 and 100 files', $this->client->getCrawler()->filter('[data-testid="bo-flash-error"]')->text());
 
         $this->post('/admin/catalog-assistant/deposit', ['_token' => $token, 'supplier' => 'new', 'model_name' => 'Exe'], ['files' => [$this->upload('virus.exe', 'MZ')]]);
         $this->client->followRedirect();

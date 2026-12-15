@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace CatalogAssistant\Deposit;
 
 use CatalogAssistant\Analysis\Run\AnalysisRunRepository;
+use CatalogAssistant\Analysis\Run\AnalysisStatus;
 use CatalogAssistant\FeatureReference\Run\FeatureRunRepository;
 use CatalogAssistant\Model\Deposit as DepositRow;
 use CatalogAssistant\Model\DepositQuery;
@@ -34,6 +35,13 @@ final readonly class DepositRepository
      * job has this id, and a second import started in the meantime finds the deposit taken.
      */
     private const IMPORT_CLAIMED = 0;
+
+    /**
+     * A mark of files being read older than this is the one of a process that was killed.
+     */
+    public const FILES_HELD_LIFETIME_SECONDS = 1800;
+
+    public const FILES_BEING_READ = 'The files of this deposit are being read. Try again in a few minutes.';
 
     /**
      * @param list<DepositedFile> $files
@@ -103,6 +111,147 @@ final readonly class DepositRepository
         ]);
 
         return 1 === (int) $statement->fetchColumn();
+    }
+
+    /**
+     * The files of a deposit no longer change once something has read them: an analysis that waits, runs or is done, a
+     * preparation of the feature reference that waits or runs, a simulation, an import (done or not), or a work that holds them at the moment (a merge).
+     */
+    public function filesAreLocked(int $id): bool
+    {
+        if ($this->isBusy($id) || $this->filesAreBeingRead($id)) {
+            return true;
+        }
+
+        $statement = Propel::getConnection()->prepare(
+            'SELECT EXISTS(SELECT 1 FROM `catalog_assistant_analysis_run` WHERE `deposit_id` = :deposit AND `status` = :done)'
+            .' OR EXISTS(SELECT 1 FROM `catalog_assistant_deposit` WHERE `id` = :deposit'
+            .' AND (`simulation_job_id` IS NOT NULL OR `import_job_id` IS NOT NULL))',
+        );
+        $statement->execute(['deposit' => $id, 'done' => AnalysisStatus::Done->value]);
+
+        return 1 === (int) $statement->fetchColumn();
+    }
+
+    /**
+     * Replaces the file list of a deposit, once: the row is locked (the lock an analysis takes to start), the deposit is
+     * read again under the lock and handed to the callback, which decides the new list or refuses by throwing. Two
+     * changes at once, or a change and the start of an analysis, are told apart.
+     *
+     * @param \Closure(Deposit): list<DepositedFile> $change
+     *
+     * @throws DepositRefused
+     */
+    public function changeFiles(int $id, \Closure $change): Deposit
+    {
+        $connection = Propel::getConnection();
+        $connection->beginTransaction();
+
+        try {
+            $statement = $connection->prepare('SELECT `id` FROM `catalog_assistant_deposit` WHERE `id` = ? FOR UPDATE');
+            $statement->execute([$id]);
+
+            if ((int) $statement->fetchColumn() !== $id) {
+                throw new DepositRefused('The deposit does not exist');
+            }
+
+            DepositTableMap::clearInstancePool();
+            $deposit = $this->find($id) ?? throw new DepositRefused('The deposit does not exist');
+            $files = $change($deposit);
+
+            DepositQuery::create()->filterById($id)->update(['Files' => json_encode(array_map(static fn (DepositedFile $file): array => $file->toArray(), $files), \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE)]);
+            DepositTableMap::clearInstancePool();
+            $connection->commit();
+        } catch (\Throwable $failure) {
+            $connection->rollBack();
+            DepositTableMap::clearInstancePool();
+
+            throw $failure;
+        }
+
+        return $this->find($id) ?? throw new \LogicException('A deposit just changed cannot be read back');
+    }
+
+    /**
+     * Runs a short check-and-write under the lock of the row of a deposit (the lock that adding a file, removing one and
+     * starting an analysis take): the deposit is read again under the lock and handed to the callback, and the lock goes
+     * with the commit. Nothing long runs in here.
+     *
+     * @template T
+     *
+     * @param \Closure(Deposit): T $work
+     *
+     * @return T
+     *
+     * @throws DepositRefused
+     */
+    public function underLock(int $id, \Closure $work): mixed
+    {
+        $connection = Propel::getConnection();
+        $connection->beginTransaction();
+
+        try {
+            $statement = $connection->prepare('SELECT `id` FROM `catalog_assistant_deposit` WHERE `id` = ? FOR UPDATE');
+            $statement->execute([$id]);
+
+            if ((int) $statement->fetchColumn() !== $id) {
+                throw new DepositRefused('The deposit does not exist or was removed');
+            }
+
+            DepositTableMap::clearInstancePool();
+            $result = $work($this->find($id) ?? throw new DepositRefused('The deposit does not exist or was removed'));
+            $connection->commit();
+        } catch (\Throwable $failure) {
+            $connection->rollBack();
+            DepositTableMap::clearInstancePool();
+
+            throw $failure;
+        }
+
+        return $result;
+    }
+
+    /**
+     * Marks the files of a deposit as being read, for a work that takes long (a merge of the files): the row is locked
+     * for the time of the mark only, and the work then runs outside any transaction. While the mark is fresh, no file is
+     * added or taken out and no analysis or preparation starts. The caller releases the mark when it is done.
+     *
+     * @throws DepositRefused when the files are already being read
+     */
+    public function holdFiles(int $id): Deposit
+    {
+        return $this->underLock($id, function (Deposit $deposit) use ($id): Deposit {
+            if ($this->filesAreBeingRead($id)) {
+                throw new DepositRefused(self::FILES_BEING_READ);
+            }
+
+            Propel::getConnection()->prepare('UPDATE `catalog_assistant_deposit` SET `files_held_at` = ? WHERE `id` = ?')->execute([(new \DateTimeImmutable())->format('Y-m-d H:i:s'), $id]);
+
+            return $deposit;
+        });
+    }
+
+    public function releaseFiles(int $id): void
+    {
+        Propel::getConnection()->prepare('UPDATE `catalog_assistant_deposit` SET `files_held_at` = NULL WHERE `id` = ?')->execute([$id]);
+        DepositTableMap::clearInstancePool();
+    }
+
+    /**
+     * Whether a work that reads the files holds them: a mark younger than the limit. An older mark is the one of a
+     * process that was killed, and holds nothing.
+     */
+    public function filesAreBeingRead(int $id): bool
+    {
+        $statement = Propel::getConnection()->prepare('SELECT EXISTS(SELECT 1 FROM `catalog_assistant_deposit` WHERE `id` = ? AND `files_held_at` IS NOT NULL AND `files_held_at` >= ?)');
+        $statement->execute([$id, self::filesHeldLimit()]);
+
+        return 1 === (int) $statement->fetchColumn();
+    }
+
+    public static function filesHeldLimit(): string
+    {
+        return (new \DateTimeImmutable())->modify('-'.self::FILES_HELD_LIFETIME_SECONDS.' seconds')->format('Y-m-d H:i:s');
     }
 
     public function delete(int $id): void

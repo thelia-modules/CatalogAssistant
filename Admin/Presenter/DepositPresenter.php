@@ -17,6 +17,7 @@ namespace CatalogAssistant\Admin\Presenter;
 use CatalogAssistant\Analysis\Run\AnalysisLauncher;
 use CatalogAssistant\Analysis\Run\AnalysisProgress;
 use CatalogAssistant\Deposit\Deposit;
+use CatalogAssistant\Merge\CollisionStore;
 use CatalogAssistant\Model\AnalysisRunQuery;
 use CatalogAssistant\Recognition\DepositFile;
 use CatalogAssistant\Recognition\SupplierRecognizer;
@@ -46,6 +47,7 @@ final readonly class DepositPresenter
         private SupplierRecognizer $recognizer,
         private AnalysisLauncher $analyses,
         private ImportJobRepository $jobs,
+        private CollisionStore $collisions,
     ) {
     }
 
@@ -69,6 +71,7 @@ final readonly class DepositPresenter
             'analysis' => $analysis,
             'simulation' => $simulation,
             'import_job' => $import,
+            'merge_collisions' => null === $model ? [] : array_map(static fn ($collision): array => $collision->toArray(), $this->collisions->recall($model, $deposit->paths())),
             'import_open' => null === $import || 'failed' === $import['status'],
             'refresh_seconds' => self::REFRESH_SECONDS,
             'refresh_round' => $moving && $round < self::MAX_REFRESH_ROUNDS ? $round + 1 : null,

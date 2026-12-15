@@ -1,0 +1,18 @@
+{% set domain = 'catalogassistant.bo.default-twig' %}
+{% if merge_collisions %}
+    <div class="alert alert-warning" data-testid="catalog-assistant-deposit-collisions">
+        <p class="mb-2">{{ 'Several files give the same column. The merge keeps one of them for each column, so check these before importing:'|trans({}, domain) }}</p>
+        <ul class="mb-0">
+            {% for collision in merge_collisions %}
+                <li data-testid="catalog-assistant-deposit-collision" data-column="{{ collision.column }}">
+                    {% if collision.ignoredCells > 0 %}
+                        {{ 'Column "%column%": the file "%kept%" keeps it, %cells% value(s) of "%files%" are left out.'|trans({'%column%': collision.column, '%kept%': collision.keptBy, '%cells%': collision.ignoredCells, '%files%': collision.ignoredFiles|join('", "')}, domain) }}
+                    {% endif %}
+                    {% if collision.featureCells > 0 %}
+                        {{ 'Column "%column%": the file "%kept%" keeps it, %cells% value(s) of "%files%" are in the column "%feature%".'|trans({'%column%': collision.column, '%kept%': collision.keptBy, '%cells%': collision.featureCells, '%files%': collision.featureFiles|join('", "'), '%feature%': collision.featureColumn}, domain) }}
+                    {% endif %}
+                </li>
+            {% endfor %}
+        </ul>
+    </div>
+{% endif %}

@@ -92,28 +92,28 @@ final class DepositStoreTest extends DepositTestCase
         self::assertSame(120, mb_strlen($deposit->files[0]->name));
     }
 
-    public function testNoFileAndNineFilesAreRefused(): void
+    public function testNoFileAndAHundredAndOneFilesAreRefused(): void
     {
-        $this->assertRefused('Choose between 1 and %max% files', fn () => $this->store()->store([], null, 'Acme', null), ['%max%' => '8']);
+        $this->assertRefused('Choose between 1 and %max% files', fn () => $this->store()->store([], null, 'Acme', null), ['%max%' => '100']);
 
-        $nine = [];
+        $tooMany = [];
 
-        for ($file = 1; $file <= 9; ++$file) {
-            $nine[] = $this->upload("f$file.csv", "Ref\nA1\n");
+        for ($file = 1; $file <= 101; ++$file) {
+            $tooMany[] = $this->upload("f$file.csv", "Ref\nA1\n");
         }
 
-        $this->assertRefused('Choose between 1 and %max% files', fn () => $this->store()->store($nine, null, 'Acme', null), ['%max%' => '8']);
+        $this->assertRefused('Choose between 1 and %max% files', fn () => $this->store()->store($tooMany, null, 'Acme', null), ['%max%' => '100']);
     }
 
-    public function testEightFilesAreAccepted(): void
+    public function testAHundredFilesAreAccepted(): void
     {
-        $eight = [];
+        $hundred = [];
 
-        for ($file = 1; $file <= 8; ++$file) {
-            $eight[] = $this->upload("f$file.csv", "Ref\nA1\n");
+        for ($file = 1; $file <= 100; ++$file) {
+            $hundred[] = $this->upload("f$file.csv", "Ref\nA1\n");
         }
 
-        self::assertCount(8, $this->store()->store($eight, null, 'Acme', null)->files);
+        self::assertCount(100, $this->store()->store($hundred, null, 'Acme', null)->files);
     }
 
     public function testAnExtensionOutsideTheListIsRefusedBeforeAnythingIsCopied(): void
@@ -237,5 +237,17 @@ final class DepositStoreTest extends DepositTestCase
 
         unlink($lookalike.'/kept.csv');
         rmdir($lookalike);
+    }
+
+    public function testDiscardingAlsoRemovesTheReportAndTheTemporaryCopyOfAKilledProcess(): void
+    {
+        $deposit = $this->store()->store([$this->upload('a.csv', "Ref\nA1\n")], null, 'Acme', null);
+        $folder = \dirname($deposit->files[0]->path);
+        file_put_contents($folder.'/collisions.json', '{}');
+        file_put_contents($folder.'/collisions.json.0a1b2c3d.tmp', '{');
+
+        $this->store()->discard($deposit->id);
+
+        self::assertDirectoryDoesNotExist($folder);
     }
 }

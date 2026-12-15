@@ -334,6 +334,7 @@ CREATE TABLE `catalog_assistant_deposit`
     `simulation_fingerprint` VARCHAR(64),
     `simulated_at` TIMESTAMP NULL,
     `import_job_id` INTEGER,
+    `files_held_at` TIMESTAMP NULL,
     `admin_id` INTEGER,
     `created_at` TIMESTAMP NULL,
     `updated_at` TIMESTAMP NULL,

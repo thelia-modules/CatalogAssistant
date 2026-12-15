@@ -15,6 +15,8 @@ declare(strict_types=1);
 namespace CatalogAssistant\Deposit;
 
 use CatalogAssistant\Import\ImportLauncher;
+use CatalogAssistant\Merge\BuiltDeposit;
+use CatalogAssistant\Merge\CollisionStore;
 use CatalogAssistant\Merge\WorkFileBuilder;
 use CatalogAssistant\Supplier\InvalidSupplierModel;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
@@ -46,6 +48,7 @@ final readonly class DepositImport
         private WorkFileBuilder $builder,
         private ImportLauncher $launcher,
         private ImportJobRepository $jobs,
+        private ?CollisionStore $collisions = null,
     ) {
     }
 
@@ -57,12 +60,19 @@ final readonly class DepositImport
      */
     public function simulate(int $depositId, ?int $adminId): array
     {
-        $deposit = $this->deposit($depositId);
-        $model = $this->modelOf($deposit);
-        $fingerprint = $this->fingerprint($deposit, $model);
+        // The files are held (a short mark, no transaction) while they are merged: no file is added or taken out meanwhile
+        $deposit = $this->deposits->holdFiles($depositId);
 
-        $launched = $this->launch($deposit, $model, true, $adminId);
-        $this->deposits->recordSimulation($deposit->id, (int) $launched['job']->getId(), $fingerprint, new \DateTimeImmutable());
+        try {
+            $model = $this->modelOf($deposit);
+            $fingerprint = $this->fingerprint($deposit, $model);
+            $built = $this->merge($deposit, $model);
+            $launched = $this->launch($built, $model, true, $adminId);
+            $this->deposits->recordSimulation($deposit->id, (int) $launched['job']->getId(), $fingerprint, new \DateTimeImmutable());
+        } finally {
+            // Once recorded, the simulation keeps the files shut; a failure gives them back
+            $this->deposits->releaseFiles($deposit->id);
+        }
 
         return $launched;
     }
@@ -75,17 +85,21 @@ final readonly class DepositImport
      */
     public function import(int $depositId, ?int $adminId): array
     {
-        $deposit = $this->deposit($depositId);
-        $model = $this->modelOf($deposit);
-        $this->assertSimulatedAndUnchanged($deposit, $model);
-        $this->assertNotImported($deposit);
+        // Checked and claimed under the lock of the deposit (short), then merged: a claimed deposit takes no more file
+        [$deposit, $model] = $this->deposits->underLock($depositId, function (Deposit $held): array {
+            $model = $this->modelOf($held);
+            $this->assertSimulatedAndUnchanged($held, $model);
+            $this->assertNotImported($held);
 
-        if (!$this->deposits->claimImport($deposit->id, $deposit->importJobId, $deposit->importStarting ? $deposit->updatedAt : null)) {
-            throw new DepositRefused('The import of this deposit has already started');
-        }
+            if (!$this->deposits->claimImport($held->id, $held->importJobId, $held->importStarting ? $held->updatedAt : null)) {
+                throw new DepositRefused('The import of this deposit has already started');
+            }
+
+            return [$held, $model];
+        });
 
         try {
-            $launched = $this->launch($deposit, $model, false, $adminId);
+            $launched = $this->launch($this->merge($deposit, $model), $model, false, $adminId);
         } catch (\Throwable $failure) {
             $this->deposits->releaseImport($deposit->id, $deposit->importJobId);
 
@@ -95,14 +109,6 @@ final readonly class DepositImport
         $this->deposits->recordImport($deposit->id, (int) $launched['job']->getId());
 
         return $launched;
-    }
-
-    /**
-     * @throws DepositRefused
-     */
-    private function deposit(int $depositId): Deposit
-    {
-        return $this->deposits->find($depositId) ?? throw new DepositRefused('The deposit does not exist or was removed');
     }
 
     /**
@@ -182,10 +188,7 @@ final readonly class DepositImport
         return hash('sha256', $hashes.json_encode($model->toArray(), \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_PRESERVE_ZERO_FRACTION));
     }
 
-    /**
-     * @return array{job: CsvImporterJob, started: bool}
-     */
-    private function launch(Deposit $deposit, SupplierModelDefinition $model, bool $dryRun, ?int $adminId): array
+    private function merge(Deposit $deposit, SupplierModelDefinition $model): BuiltDeposit
     {
         $names = [];
 
@@ -194,7 +197,16 @@ final readonly class DepositImport
         }
 
         $built = $this->builder->build($model, $deposit->paths(), [], $names);
+        $this->collisions?->remember($model, $deposit->paths(), $built->report);
 
+        return $built;
+    }
+
+    /**
+     * @return array{job: CsvImporterJob, started: bool}
+     */
+    private function launch(BuiltDeposit $built, SupplierModelDefinition $model, bool $dryRun, ?int $adminId): array
+    {
         try {
             return $this->launcher->launch($model, $built->path, $dryRun, $adminId, $built->report->columns);
         } catch (\Throwable $failure) {

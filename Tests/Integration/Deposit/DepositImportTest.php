@@ -152,6 +152,8 @@ final class DepositImportTest extends DepositTestCase
         self::assertSame($launched['job']->getId(), $recorded->simulationJobId);
         self::assertNotNull($recorded->simulatedAt);
         self::assertNull($recorded->importJobId);
+        self::assertFalse((new DepositRepository())->filesAreBeingRead($deposit->id), 'the mark of the merge is given back, the simulation keeps the files shut');
+        self::assertTrue((new DepositRepository())->filesAreLocked($deposit->id));
 
         $hashes = hash_file('sha256', $deposit->files[0]->path).hash_file('sha256', $deposit->files[1]->path);
         $expected = hash('sha256', $hashes.json_encode((new SupplierModelRepository())->find($model->id)->toArray(), \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_PRESERVE_ZERO_FRACTION));
@@ -162,6 +164,40 @@ final class DepositImportTest extends DepositTestCase
         }
 
         self::assertSame([], glob($this->directory().'/var/catalog-assistant/work/*') ?: [], 'the work file was consumed by the launch');
+    }
+
+    public function testWorkbooksAddedToADepositAreMergedWithTheOnesDepositedFirst(): void
+    {
+        $data = SupplierModelDefinitionTest::example();
+        $data['files'][0]['pattern'] = 'acme_tarif_*.csv';
+        $data['files'][0]['sheet'] = null;
+        $data['files'][1]['pattern'] = 'acme_caracteristiques_*.xlsx';
+        $data['files'][1]['sheet'] = 'Tarif';
+        $locale = Lang::getDefaultLanguage()->getLocale();
+        $data['profile'] = json_decode(str_replace('fr_FR', $locale, (string) json_encode($data['profile'])), true, 32, \JSON_THROW_ON_ERROR);
+        $data['profile']['columns']['Descriptif'] = ['field' => 'description', 'locale' => $locale];
+        $model = (new SupplierModelRepository())->save(SupplierModelDefinition::fromArray($data));
+
+        $tariff = "Référence;Désignation;Famille;Marque;Prix achat HT;Stock;Poids (g);EAN;Taille;Descriptif\n";
+
+        foreach (range(1, 5) as $number) {
+            $tariff .= "CA-$number-S;CASQUE JET ABS $number;CASQUES JET;Acme;40,00;5;1250;;S;Jet helmet\n";
+        }
+
+        $workbook = fn (int $number) => $this->workbookUpload("acme_caracteristiques_$number.xlsx", [['Référence', 'Caractéristique', 'Valeur'], ["CA-$number-S", 'Couleur', "Shade $number"], ["CA-$number-S", 'Matière', "Fibre $number"]]);
+        $deposit = $this->store()->store([$this->upload('acme_tarif_2026.csv', $tariff), $workbook(1), $workbook(2), $workbook(3)], $model->id, null, 3);
+        $deposit = $this->store()->add($deposit->id, [$workbook(4), $workbook(5)]);
+
+        self::assertCount(6, $deposit->files);
+
+        $workFile = (string) file_get_contents($this->importer()->simulate($deposit->id, 3)['job']->getSourcePath());
+
+        foreach (range(1, 5) as $number) {
+            self::assertStringContainsString("Shade $number", $workFile, "the workbook $number is in the work file");
+        }
+
+        $this->assertRefused('Files can no longer be added to this deposit.', fn () => $this->store()->add($deposit->id, [$workbook(6)]));
+        self::assertCount(6, $this->fresh($deposit)->files);
     }
 
     public function testTheNamesTheMerchantGaveTheFilesChooseTheFilesOfTheModelNotTheNamesOnDisk(): void

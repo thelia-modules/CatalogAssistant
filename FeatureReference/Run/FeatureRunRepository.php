@@ -49,8 +49,8 @@ final readonly class FeatureRunRepository
     }
 
     /**
-     * Creates a run for the model, unless the model has a run that waits or works. The model row is locked first, so that
-     * two launches at once give one run.
+     * Creates a run for the model, unless the model has a run that waits or works. The deposit row is locked first, then
+     * the model row, so that two launches at once give one run and no file is added to the deposit meanwhile.
      *
      * @param list<string> $locales the languages besides the default one
      *
@@ -62,6 +62,12 @@ final readonly class FeatureRunRepository
         $connection->beginTransaction();
 
         try {
+            $this->lockDeposit($depositId);
+
+            if ((new \CatalogAssistant\Deposit\DepositRepository())->filesAreBeingRead($depositId)) {
+                throw new FeatureRunRefused(\CatalogAssistant\Deposit\DepositRepository::FILES_BEING_READ);
+            }
+
             $this->lockModel($supplierModelId);
             $this->abandonStale($supplierModelId);
 
@@ -136,6 +142,7 @@ final readonly class FeatureRunRepository
         $connection->beginTransaction();
 
         try {
+            $this->lockDeposit($run->getDepositId());
             $this->lockModel($run->getSupplierModelId());
 
             if ($this->hasLivingRun($run->getSupplierModelId(), $runId)) {
@@ -219,6 +226,25 @@ final readonly class FeatureRunRepository
             FeatureRunStatus::Running->value === $run->getStatus() && (null === $heartbeat || $heartbeat < self::staleLimit()),
             $created instanceof \DateTimeInterface ? \DateTimeImmutable::createFromInterface($created) : null,
         );
+    }
+
+    /**
+     * The row that adding a file to a deposit, taking one out and starting an analysis lock: a preparation that waits
+     * or runs is what stops those changes, so that it is created or put back in the queue under this lock, before the
+     * model one (the order the other writers of the deposit follow).
+     *
+     * @throws FeatureRunRefused
+     */
+    private function lockDeposit(int $depositId): void
+    {
+        $statement = Propel::getConnection()->prepare('SELECT `id` FROM `catalog_assistant_deposit` WHERE `id` = ? FOR UPDATE');
+        $statement->execute([$depositId]);
+
+        $found = $statement->fetchColumn();
+
+        if (false === $found || null === $found || '' === $found) {
+            throw new FeatureRunRefused('This deposit does not exist.');
+        }
     }
 
     private function lockModel(int $supplierModelId): void

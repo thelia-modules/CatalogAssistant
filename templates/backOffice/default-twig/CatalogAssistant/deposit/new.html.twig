@@ -15,6 +15,7 @@
                         <label class="form-label" for="catalog-assistant-deposit-files">{{ 'Files of the supplier'|trans({}, domain) }}</label>
                         <input class="form-control" type="file" id="catalog-assistant-deposit-files" name="files[]" multiple required accept=".csv,.tsv,.txt,.xlsx" data-testid="catalog-assistant-deposit-files">
                         <div class="form-text">{{ 'From 1 to %max% files, .csv, .tsv, .txt or .xlsx, at most %file% MB each and %total% MB together.'|trans({'%max%': max_files, '%file%': max_file_megabytes, '%total%': max_deposit_megabytes}, domain) }}</div>
+                        <div class="form-text" data-testid="catalog-assistant-deposit-send-help" data-max-per-send="{{ max_per_send }}">{{ 'The server takes at most %count% files and %size% in one send: deposit the first ones here, then add the others from the page of the deposit.'|trans({'%count%': max_per_send, '%size%': post_max_size}, domain) }}</div>
                     </div>
                     <div class="mb-3">
                         <label class="form-label" for="catalog-assistant-deposit-supplier">{{ 'Supplier'|trans({}, domain) }}</label>

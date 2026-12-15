@@ -16,6 +16,7 @@ namespace CatalogAssistant\Deposit;
 
 use CatalogAssistant\Analysis\DepositInput;
 use CatalogAssistant\Analysis\FileSampler;
+use CatalogAssistant\Merge\CollisionStore;
 use CatalogAssistant\Recognition\SupplierRecognizer;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
 use CatalogAssistant\Supplier\SupplierModelRepository;
@@ -30,22 +31,25 @@ use Symfony\Component\HttpFoundation\File\UploadedFile;
  */
 final readonly class DepositStore
 {
-    public const MAX_FILES = 8;
+    public const MAX_FILES = 100;
     public const MAX_FILE_BYTES = 128 * 1024 * 1024;
-    public const MAX_DEPOSIT_BYTES = 512 * 1024 * 1024;
+    public const MAX_DEPOSIT_BYTES = 2 * 1024 * 1024 * 1024;
     public const MAX_COLUMNS = 200;
     public const MAX_MODEL_NAME_LENGTH = 100;
 
     private const EXTENSIONS = ['csv', 'txt', 'tsv', 'xlsx'];
     private const MAX_NAME_LENGTH = 120;
 
+    private DepositFolders $folders;
+
     public function __construct(
-        #[Autowire('%kernel.project_dir%')] private string $projectDirectory,
+        #[Autowire('%kernel.project_dir%')] string $projectDirectory,
         private FileSampler $sampler,
         private DepositRepository $deposits,
         private SupplierModelRepository $models,
         private WorkbookSheets $workbooks = new WorkbookSheets(),
     ) {
+        $this->folders = new DepositFolders($projectDirectory);
     }
 
     /**
@@ -62,11 +66,9 @@ final readonly class DepositStore
         $model = null === $supplierModelId ? null : $this->models->find($supplierModelId);
         $uploads = array_values(array_filter($files, static fn (mixed $file): bool => $file instanceof UploadedFile));
 
-        if ([] === $uploads || \count($uploads) > self::MAX_FILES) {
-            throw new DepositRefused('Choose between 1 and %max% files', ['%max%' => (string) self::MAX_FILES]);
-        }
-
+        $this->assertFileCount(\count($uploads));
         $this->checkUploads($uploads);
+        $this->assertTotalBytes(array_sum(array_map(static fn (UploadedFile $upload): int => (int) $upload->getSize(), $uploads)));
 
         $directory = $this->createDirectory();
         $kept = [];
@@ -82,6 +84,136 @@ final readonly class DepositStore
 
             throw $failure;
         }
+    }
+
+    /**
+     * Adds files to a deposit nothing has read yet (no analysis alive or done, no simulation, no import). The checks are
+     * those of the first deposit, and the limits count the files already there: one file refused refuses them all, and
+     * nothing of the send is kept. A file whose content is already in the deposit is left out, so that sending the same
+     * packet twice changes nothing.
+     *
+     * @param list<UploadedFile> $files
+     *
+     * @throws DepositRefused
+     */
+    public function add(int $depositId, array $files): Deposit
+    {
+        $deposit = $this->deposits->find($depositId) ?? throw new DepositRefused('The deposit does not exist');
+        $this->assertFilesCanBeAdded($depositId);
+
+        $uploads = array_values(array_filter($files, static fn (mixed $file): bool => $file instanceof UploadedFile));
+
+        if ([] === $uploads) {
+            throw new DepositRefused('Choose between 1 and %max% files', ['%max%' => (string) self::MAX_FILES]);
+        }
+
+        $this->checkUploads($uploads);
+
+        $known = array_flip(array_map(static fn (DepositedFile $file): string => $file->sha256, $deposit->files));
+        $incoming = [];
+
+        foreach ($uploads as $upload) {
+            $hash = $this->hashOf($upload->getPathname(), $this->fileName($upload->getClientOriginalName()));
+
+            if (!isset($known[$hash])) {
+                $known[$hash] = true;
+                $incoming[] = [$upload, $hash];
+            }
+        }
+
+        if ([] === $incoming) {
+            return $deposit;
+        }
+
+        $this->assertWithinLimits($deposit->files, array_map(static fn (array $entry): int => (int) $entry[0]->getSize(), $incoming));
+
+        $model = null === $deposit->supplierModelId ? null : $this->models->find($deposit->supplierModelId);
+        $directory = $this->ownDirectoryOf($deposit->files[0]->path ?? '') ?? $this->createDirectory();
+        $kept = [];
+
+        try {
+            foreach ($incoming as [$upload, $hash]) {
+                $kept[] = $this->keep($upload, $directory, $model, $hash);
+            }
+
+            return $this->deposits->changeFiles($depositId, function (Deposit $current) use ($depositId, &$kept): array {
+                $this->assertFilesCanBeAdded($depositId);
+
+                $present = array_flip(array_map(static fn (DepositedFile $file): string => $file->sha256, $current->files));
+                $fresh = [];
+
+                foreach ($kept as $file) {
+                    if (isset($present[$file->sha256])) {
+                        @unlink($file->path);
+                    } else {
+                        $present[$file->sha256] = true;
+                        $fresh[] = $file;
+                    }
+                }
+
+                $kept = $fresh;
+                $this->assertWithinLimits($current->files, array_map(static fn (DepositedFile $file): int => $file->size, $fresh));
+
+                return [...$current->files, ...$fresh];
+            });
+        } catch (\Throwable $failure) {
+            foreach ($kept as $file) {
+                @unlink($file->path);
+            }
+
+            // Only an empty folder goes: the folder of a deposit that has files stays
+            @rmdir($directory);
+
+            throw $failure;
+        }
+    }
+
+    /**
+     * Takes one file out of a deposit nothing has read yet, on the conditions of add(). The last file stays: a deposit
+     * has at least one. The hash, when given, must be the one of the file at that position, so that a page read before
+     * another change does not remove a file it never showed.
+     *
+     * @throws DepositRefused
+     */
+    public function remove(int $depositId, int $fileIndex, ?string $expectedSha256 = null): Deposit
+    {
+        $removed = null;
+
+        $deposit = $this->deposits->changeFiles($depositId, function (Deposit $current) use ($depositId, $fileIndex, $expectedSha256, &$removed): array {
+            $this->assertFilesAreNotBeingRead($depositId);
+
+            if ($this->deposits->filesAreLocked($depositId)) {
+                throw new DepositRefused('Files can no longer be removed from this deposit.');
+            }
+
+            $file = $current->files[$fileIndex] ?? throw new DepositRefused('The deposit has no such file');
+
+            if (null !== $expectedSha256 && !hash_equals($file->sha256, $expectedSha256)) {
+                throw new DepositRefused('The files of the deposit changed: reload the page');
+            }
+
+            if (1 === \count($current->files)) {
+                throw new DepositRefused('The last file of a deposit cannot be removed');
+            }
+
+            $removed = $file;
+
+            return array_values(array_filter($current->files, static fn (DepositedFile $candidate): bool => $candidate !== $file));
+        });
+
+        if ($removed instanceof DepositedFile && null !== $this->ownDirectoryOf($removed->path)) {
+            @unlink($removed->path);
+        }
+
+        return $deposit;
+    }
+
+    /**
+     * Whether files can still be added to, or taken out of, the deposit.
+     */
+    public function canChangeFiles(int $depositId): bool
+    {
+        return !$this->deposits->filesAreLocked($depositId);
     }
 
     /**
@@ -107,6 +239,7 @@ final readonly class DepositStore
         }
 
         foreach (array_keys($directories) as $directory) {
+            CollisionStore::remove($directory);
             @rmdir($directory);
         }
 
@@ -154,8 +287,6 @@ final readonly class DepositStore
      */
     private function checkUploads(array $uploads): void
     {
-        $total = 0;
-
         foreach ($uploads as $upload) {
             $name = $this->fileName($upload->getClientOriginalName());
 
@@ -167,24 +298,84 @@ final readonly class DepositStore
                 throw new DepositRefused('The file "%name%" must be a .csv, .tsv, .txt or .xlsx file', ['%name%' => $name]);
             }
 
-            $size = (int) $upload->getSize();
-
-            if ($size > self::MAX_FILE_BYTES) {
+            if ((int) $upload->getSize() > self::MAX_FILE_BYTES) {
                 throw new DepositRefused('The file "%name%" is larger than %limit% MB', ['%name%' => $name, '%limit%' => (string) (self::MAX_FILE_BYTES / 1024 / 1024)]);
             }
-
-            $total += $size;
-        }
-
-        if ($total > self::MAX_DEPOSIT_BYTES) {
-            throw new DepositRefused('The files are larger than %limit% MB together', ['%limit%' => (string) (self::MAX_DEPOSIT_BYTES / 1024 / 1024)]);
         }
     }
 
     /**
      * @throws DepositRefused
      */
-    private function keep(UploadedFile $upload, string $directory, ?SupplierModelDefinition $model): DepositedFile
+    private function assertFileCount(int $count): void
+    {
+        if ($count < 1 || $count > self::MAX_FILES) {
+            throw new DepositRefused('Choose between 1 and %max% files', ['%max%' => (string) self::MAX_FILES]);
+        }
+    }
+
+    /**
+     * @throws DepositRefused
+     */
+    private function assertTotalBytes(int $bytes): void
+    {
+        if ($bytes > self::MAX_DEPOSIT_BYTES) {
+            throw new DepositRefused('The files are larger than %limit% MB together', ['%limit%' => (string) (self::MAX_DEPOSIT_BYTES / 1024 / 1024)]);
+        }
+    }
+
+    /**
+     * @param list<DepositedFile> $present  the files already in the deposit
+     * @param list<int>           $incoming the sizes of the files that join them
+     *
+     * @throws DepositRefused
+     */
+    private function assertWithinLimits(array $present, array $incoming): void
+    {
+        $this->assertFileCount(\count($present) + \count($incoming));
+        $this->assertTotalBytes(array_sum(array_map(static fn (DepositedFile $file): int => $file->size, $present)) + array_sum($incoming));
+    }
+
+    /**
+     * @throws DepositRefused
+     */
+    private function assertFilesCanBeAdded(int $depositId): void
+    {
+        $this->assertFilesAreNotBeingRead($depositId);
+
+        if ($this->deposits->filesAreLocked($depositId)) {
+            throw new DepositRefused('Files can no longer be added to this deposit.');
+        }
+    }
+
+    /**
+     * @throws DepositRefused
+     */
+    private function assertFilesAreNotBeingRead(int $depositId): void
+    {
+        if ($this->deposits->filesAreBeingRead($depositId)) {
+            throw new DepositRefused(DepositRepository::FILES_BEING_READ);
+        }
+    }
+
+    /**
+     * @throws DepositRefused
+     */
+    private function hashOf(string $path, string $name): string
+    {
+        $hash = hash_file('sha256', $path);
+
+        if (false === $hash) {
+            throw new DepositRefused('The file "%name%" could not be stored', ['%name%' => $name]);
+        }
+
+        return $hash;
+    }
+
+    /**
+     * @throws DepositRefused
+     */
+    private function keep(UploadedFile $upload, string $directory, ?SupplierModelDefinition $model, ?string $knownHash = null): DepositedFile
     {
         $name = $this->fileName($upload->getClientOriginalName());
         $workbook = 'xlsx' === strtolower($upload->getClientOriginalExtension());
@@ -208,7 +399,7 @@ final readonly class DepositStore
             throw new DepositRefused('The file "%name%" cannot be read: %reason%', ['%name%' => $name, '%reason%' => strtr($unreadable->getMessage(), $unreadable->parameters)]);
         }
 
-        $hash = hash_file('sha256', $path);
+        $hash = $knownHash ?? hash_file('sha256', $path);
 
         if (false === $hash) {
             @unlink($path);
@@ -309,7 +500,7 @@ final readonly class DepositStore
 
     private function root(): string
     {
-        $root = $this->projectDirectory.'/var/catalog-assistant/deposits';
+        $root = $this->folders->root();
 
         if (!is_dir($root) && !@mkdir($root, 0o700, true) && !is_dir($root)) {
             throw new DepositRefused('The files could not be stored');
@@ -324,13 +515,7 @@ final readonly class DepositStore
      */
     private function ownDirectoryOf(string $path): ?string
     {
-        $directory = \dirname($path);
-
-        if (\dirname($directory) !== $this->projectDirectory.'/var/catalog-assistant/deposits' || 1 !== preg_match('/^[a-f0-9]{32}$/', basename($directory)) || is_link($directory)) {
-            return null;
-        }
-
-        return $directory;
+        return $this->folders->ownDirectoryOf($path);
     }
 
     /**

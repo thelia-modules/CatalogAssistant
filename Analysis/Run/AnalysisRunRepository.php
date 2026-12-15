@@ -63,6 +63,7 @@ final readonly class AnalysisRunRepository
 
         try {
             $this->lockDeposit($depositId);
+            $this->assertFilesAreNotBeingRead($depositId);
             $this->abandonStale($depositId);
 
             if ($this->hasLivingRun($depositId)) {
@@ -246,6 +247,16 @@ final readonly class AnalysisRunRepository
             AnalysisStatus::Queued->value !== $run->getStatus(),
             AnalysisStatus::Running->value === $run->getStatus() && (null === $heartbeat || $heartbeat < self::staleLimit()),
         );
+    }
+
+    /**
+     * @throws AnalysisRefused
+     */
+    private function assertFilesAreNotBeingRead(int $depositId): void
+    {
+        if ((new \CatalogAssistant\Deposit\DepositRepository())->filesAreBeingRead($depositId)) {
+            throw new AnalysisRefused(\CatalogAssistant\Deposit\DepositRepository::FILES_BEING_READ);
+        }
     }
 
     private function lockDeposit(int $depositId): void
