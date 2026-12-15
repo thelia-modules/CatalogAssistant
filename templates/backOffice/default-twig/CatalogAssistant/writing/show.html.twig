@@ -1,0 +1,139 @@
+{% extends '@BackOfficeDefaultTwig/base.html.twig' %}
+{% set domain = 'catalogassistant.bo.default-twig' %}
+
+{% block title %}{{ 'Writing'|trans({}, domain) }} - {{ model.name }}{% endblock %}
+{% block body_testid %}catalog-assistant-writing{% endblock %}
+
+{% block head_extra %}
+    {% if refresh_round is not null %}<meta http-equiv="refresh" content="{{ refresh_seconds }};url={{ path('catalogassistant.writing.show', {id: model.id}|merge(refresh_query)) }}">{% endif %}
+{% endblock %}
+
+{% block breadcrumb %}
+    <nav aria-label="breadcrumb" class="mb-3">
+        <ol class="breadcrumb">
+            <li class="breadcrumb-item"><a href="{{ path('admin.home') }}">{{ 'Home'|trans }}</a></li>
+            <li class="breadcrumb-item"><a href="{{ path('admin.tools.index') }}">{{ 'Tools'|trans }}</a></li>
+            <li class="breadcrumb-item"><a href="{{ path('catalogassistant.index') }}">{{ 'Catalog assistant'|trans({}, domain) }}</a></li>
+            <li class="breadcrumb-item text-break">{{ model.name }}</li>
+            <li class="breadcrumb-item active" aria-current="page">{{ 'Writing'|trans({}, domain) }}</li>
+        </ol>
+    </nav>
+{% endblock %}
+
+{% block content %}
+    <div class="container-fluid" data-testid="catalog-assistant-writing-page">
+        <h1 class="h3 mb-3 text-break">{{ 'Writing the sheets of %name%'|trans({'%name%': model.name}, domain) }}</h1>
+
+        <div class="card mb-4" data-testid="catalog-assistant-writing-estimate-card">
+            <div class="card-header">{{ 'Languages and estimate'|trans({}, domain) }}</div>
+            <div class="card-body">
+                <p class="text-muted">{{ 'The texts are written in the default language of the shop (%locale%). Tick the other languages they are translated into.'|trans({'%locale%': default_locale}, domain) }}</p>
+
+                <form method="get" action="{{ path('catalogassistant.writing.show', {id: model.id}) }}" class="mb-3" data-testid="catalog-assistant-writing-languages-form">
+                    {% if choosable_locales is empty %}
+                        <p class="mb-0" data-testid="catalog-assistant-writing-no-language">{{ 'The shop has no other active language.'|trans({}, domain) }}</p>
+                    {% else %}
+                        <div class="d-flex flex-wrap gap-3 mb-2">
+                            {% for locale in choosable_locales %}
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" name="locales[]" value="{{ locale }}" id="catalog-assistant-writing-locale-{{ locale }}"{{ locale in chosen_locales ? ' checked' : '' }} data-testid="catalog-assistant-writing-locale-{{ locale }}">
+                                    <label class="form-check-label" for="catalog-assistant-writing-locale-{{ locale }}">{{ locale }}</label>
+                                </div>
+                            {% endfor %}
+                        </div>
+                        <button type="submit" class="btn btn-sm btn-outline-secondary" data-testid="catalog-assistant-writing-estimate-refresh">{{ 'Update the estimate'|trans({}, domain) }}</button>
+                    {% endif %}
+                </form>
+
+                <dl class="row mb-0" data-testid="catalog-assistant-writing-estimate">
+                    <dt class="col-sm-3">{{ 'Sheets to write'|trans({}, domain) }}</dt>
+                    <dd class="col-sm-9" data-testid="catalog-assistant-writing-estimate-sheets">{{ estimate.sheets }}</dd>
+                    <dt class="col-sm-3">{{ 'Languages'|trans({}, domain) }}</dt>
+                    <dd class="col-sm-9" data-testid="catalog-assistant-writing-estimate-languages">{{ estimate.languages }}</dd>
+                    <dt class="col-sm-3">{{ 'Calls to the AI'|trans({}, domain) }}</dt>
+                    <dd class="col-sm-9" data-testid="catalog-assistant-writing-estimate-calls">{{ estimate.calls }}</dd>
+                    <dt class="col-sm-3">{{ 'Expense'|trans({}, domain) }}</dt>
+                    <dd class="col-sm-9" data-testid="catalog-assistant-writing-estimate-cost">
+                        {% if estimate.cost is null %}
+                            <span class="badge text-bg-secondary">{{ 'unknown'|trans({}, domain) }}</span>
+                            <span class="text-muted small">{{ 'No call was made yet, and no price is known for the models in use.'|trans({}, domain) }}</span>
+                        {% else %}
+                            {{ estimate.cost }}
+                            {% if estimate.estimated %}<span class="badge text-bg-info" data-testid="catalog-assistant-writing-estimate-flag">{{ 'estimated'|trans({}, domain) }}</span>{% endif %}
+                        {% endif %}
+                    </dd>
+                </dl>
+            </div>
+        </div>
+
+        {% if can_update %}
+            <div class="card mb-4" data-testid="catalog-assistant-writing-launch-card">
+                <div class="card-body">
+                    <form method="post" action="{{ path('catalogassistant.writing.launch', {id: model.id}) }}" data-testid="catalog-assistant-writing-launch-form" data-controller="bo-submit-once">
+                        <input type="hidden" name="_token" value="{{ assignToken() }}">
+                        {% for locale in chosen_locales %}<input type="hidden" name="locales[]" value="{{ locale }}">{% endfor %}
+                        <div class="form-check mb-3">
+                            <input class="form-check-input" type="checkbox" name="confirm" value="1" id="catalog-assistant-writing-confirm" data-testid="catalog-assistant-writing-confirm">
+                            <label class="form-check-label" for="catalog-assistant-writing-confirm">{{ 'I accept the expense of this writing, as estimated above'|trans({}, domain) }}</label>
+                        </div>
+                        <button type="submit" class="btn btn-primary"{{ estimate.sheets == 0 ? ' disabled' : '' }} data-testid="catalog-assistant-writing-launch">
+                            <i class="bi bi-pencil-square" aria-hidden="true"></i> {{ 'Start the writing'|trans({}, domain) }}
+                        </button>
+                        {% if estimate.sheets == 0 %}<span class="text-muted small ms-2" data-testid="catalog-assistant-writing-nothing">{{ 'No sheet waits for its texts.'|trans({}, domain) }}</span>{% endif %}
+                    </form>
+                </div>
+            </div>
+        {% endif %}
+
+        <div class="card mb-4" data-testid="catalog-assistant-writing-progress-card">
+            <div class="card-header">{{ 'Last run'|trans({}, domain) }}</div>
+            <div class="card-body">
+                {% if progress is null %}
+                    <p class="mb-0 text-muted" data-testid="catalog-assistant-writing-no-run">{{ 'No writing was run for this model yet.'|trans({}, domain) }}</p>
+                {% else %}
+                    {% set badges = {queued: 'secondary', running: 'primary', paused: 'warning', done: 'success', failed: 'danger'} %}
+                    <p class="mb-2" role="status">
+                        <span class="badge text-bg-{{ badges[progress.status.value] }}" data-testid="catalog-assistant-writing-status" data-status="{{ progress.status.value }}">{{ ('writing.status.' ~ progress.status.value)|trans({}, domain) }}</span>
+                        <span class="ms-2 text-muted small">#{{ progress.runId }}</span>
+                    </p>
+                    <dl class="row mb-2" data-testid="catalog-assistant-writing-progress">
+                        <dt class="col-sm-3">{{ 'Sheets'|trans({}, domain) }}</dt>
+                        <dd class="col-sm-9" data-testid="catalog-assistant-writing-total">{{ progress.total }}</dd>
+                        <dt class="col-sm-3">{{ 'Written'|trans({}, domain) }}</dt>
+                        <dd class="col-sm-9" data-testid="catalog-assistant-writing-written">{{ progress.written }}</dd>
+                        <dt class="col-sm-3">{{ 'To review'|trans({}, domain) }}</dt>
+                        <dd class="col-sm-9" data-testid="catalog-assistant-writing-to-review">{{ progress.toReview }}</dd>
+                        <dt class="col-sm-3">{{ 'Waiting'|trans({}, domain) }}</dt>
+                        <dd class="col-sm-9" data-testid="catalog-assistant-writing-pending">{{ progress.pending }}</dd>
+                        <dt class="col-sm-3">{{ 'Spent'|trans({}, domain) }}</dt>
+                        <dd class="col-sm-9" data-testid="catalog-assistant-writing-cost">{{ progress.cost }}</dd>
+                        {% if progress.locales %}
+                            <dt class="col-sm-3">{{ 'Translated into'|trans({}, domain) }}</dt>
+                            <dd class="col-sm-9" data-testid="catalog-assistant-writing-locales">{{ progress.locales|join(', ') }}</dd>
+                        {% endif %}
+                    </dl>
+                    {% if progress.message %}
+                        <div class="alert alert-{{ progress.status.value == 'failed' ? 'danger' : 'warning' }} mb-2" data-testid="catalog-assistant-writing-message">{{ progress.message|trans({}, domain) }}</div>
+                    {% endif %}
+                    {% if can_resume and can_update %}
+                        <form method="post" action="{{ path('catalogassistant.writing.resume', {runId: progress.runId}) }}" data-testid="catalog-assistant-writing-resume-form">
+                            <input type="hidden" name="_token" value="{{ assignToken() }}">
+                            <button type="submit" class="btn btn-outline-primary" data-testid="catalog-assistant-writing-resume">
+                                <i class="bi bi-play" aria-hidden="true"></i> {{ 'Resume the writing'|trans({}, domain) }}
+                            </button>
+                        </form>
+                    {% endif %}
+                    {% if refresh_round is not null %}
+                        <p class="small text-muted mb-0 mt-2" data-testid="catalog-assistant-writing-refreshing">{{ 'This page refreshes by itself while the writing runs.'|trans({}, domain) }}
+                            <a href="{{ path('catalogassistant.writing.show', {id: model.id, locales: chosen_locales, round: refresh_max_rounds}) }}" data-testid="catalog-assistant-writing-stop-refresh">{{ 'Stop refreshing'|trans({}, domain) }}</a></p>
+                    {% elseif progress.status.value in ['queued', 'running'] %}
+                        <p class="small text-muted mb-0 mt-2" data-testid="catalog-assistant-writing-refresh-stopped">
+                            <a href="{{ path('catalogassistant.writing.show', {id: model.id, locales: chosen_locales, round: 1}) }}">{{ 'Refresh'|trans({}, domain) }}</a></p>
+                    {% endif %}
+                {% endif %}
+            </div>
+        </div>
+
+        <p><a href="{{ path('catalogassistant.review', {id: model.id}) }}" data-testid="catalog-assistant-writing-review-link">{{ 'Review the sheets'|trans({}, domain) }}</a></p>
+    </div>
+{% endblock %}

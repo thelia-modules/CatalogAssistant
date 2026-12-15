@@ -1,0 +1,39 @@
+{% extends '@BackOfficeDefaultTwig/base.html.twig' %}
+{% set domain = 'catalogassistant.bo.default-twig' %}
+
+{% block title %}{{ 'Catalog assistant'|trans({}, domain) }}{% endblock %}
+{% block body_testid %}catalog-assistant-index{% endblock %}
+
+{% block breadcrumb %}
+    <nav aria-label="breadcrumb" class="mb-3">
+        <ol class="breadcrumb">
+            <li class="breadcrumb-item"><a href="{{ path('admin.home') }}">{{ 'Home'|trans }}</a></li>
+            <li class="breadcrumb-item"><a href="{{ path('admin.tools.index') }}">{{ 'Tools'|trans }}</a></li>
+            <li class="breadcrumb-item active" aria-current="page">{{ 'Catalog assistant'|trans({}, domain) }}</li>
+        </ol>
+    </nav>
+{% endblock %}
+
+{% block content %}
+    <div class="container-fluid" data-testid="catalog-assistant-page">
+        <h1 class="h3 mb-3">{{ 'Catalog assistant'|trans({}, domain) }}</h1>
+        {% block assistant_content %}{% if models is defined %}{% include 'CatalogAssistant/models/list.html.twig' %}{% endif %}{% endblock %}
+        {% if retention_days is defined %}
+            <div class="card mt-4" data-testid="catalog-assistant-retention">
+                <div class="card-body">
+                    {% if can_update %}
+                        <form method="post" action="{{ path('catalogassistant.settings.retention') }}" class="d-flex flex-wrap align-items-center gap-2" data-testid="catalog-assistant-retention-form">
+                            <input type="hidden" name="_token" value="{{ assignToken() }}">
+                            <label for="catalog-assistant-retention-days">{{ 'Keep the deposited files for'|trans({}, domain) }}</label>
+                            <input class="form-control form-control-sm w-auto" style="max-width: 6rem" type="number" id="catalog-assistant-retention-days" name="days" min="0" max="{{ maximum_retention_days }}" step="1" value="{{ retention_days }}" required data-testid="catalog-assistant-retention-days">
+                            <span>{{ 'days (0 = always)'|trans({}, domain) }}</span>
+                            <button type="submit" class="btn btn-sm btn-outline-primary" data-testid="catalog-assistant-retention-save">{{ 'Save'|trans({}, domain) }}</button>
+                        </form>
+                    {% else %}
+                        <p class="mb-0" data-testid="catalog-assistant-retention-value">{{ 'The deposited files are kept %days% days (0 keeps them until somebody removes them)'|trans({'%days%': retention_days}, domain) }}</p>
+                    {% endif %}
+                </div>
+            </div>
+        {% endif %}
+    </div>
+{% endblock %}

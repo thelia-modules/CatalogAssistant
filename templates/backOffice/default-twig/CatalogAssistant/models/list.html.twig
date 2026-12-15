@@ -1,0 +1,86 @@
+{% set domain = 'catalogassistant.bo.default-twig' %}
+<div data-testid="catalog-assistant-models">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+        <p class="text-muted mb-0">{{ 'One supplier model holds what the assistant learned from the files of a supplier.'|trans({}, domain) }}</p>
+        {% if can_create %}
+            <a class="btn btn-primary" href="{{ path('catalogassistant.deposit.new') }}" data-testid="catalog-assistant-models-new-deposit">
+                <i class="bi bi-upload" aria-hidden="true"></i> {{ 'New deposit'|trans({}, domain) }}
+            </a>
+        {% endif %}
+    </div>
+
+    {% if models is empty %}
+        <div class="card" data-testid="catalog-assistant-models-empty">
+            <div class="card-body text-center py-5">
+                <p class="mb-3">{{ 'No supplier model yet: deposit the files of a supplier to create the first one.'|trans({}, domain) }}</p>
+                {% if can_create %}
+                    <a class="btn btn-outline-primary" href="{{ path('catalogassistant.deposit.new') }}" data-testid="catalog-assistant-models-empty-deposit">{{ 'Deposit files'|trans({}, domain) }}</a>
+                {% endif %}
+            </div>
+        </div>
+    {% else %}
+        <div class="card">
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-0" data-testid="catalog-assistant-models-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">{{ 'Supplier model'|trans({}, domain) }}</th>
+                            <th scope="col" class="text-end">{{ 'Sheets'|trans({}, domain) }}</th>
+                            <th scope="col" class="text-end">{{ 'To review'|trans({}, domain) }}</th>
+                            <th scope="col">{{ 'Last deposit'|trans({}, domain) }}</th>
+                            <th scope="col">{{ 'Open'|trans({}, domain) }}</th>
+                            {% if can_update %}<th scope="col"><span class="visually-hidden">{{ 'Actions'|trans({}, domain) }}</span></th>{% endif %}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for entry in models %}
+                            {% set model = entry.model %}
+                            <tr data-testid="catalog-assistant-models-row" data-model-id="{{ model.id }}">
+                                <th scope="row" class="fw-normal text-break" data-testid="catalog-assistant-models-name">{{ model.name }}</th>
+                                <td class="text-end" data-testid="catalog-assistant-models-sheets">{{ entry.sheets }}</td>
+                                <td class="text-end" data-testid="catalog-assistant-models-to-review">
+                                    {% if entry.toReview > 0 %}<span class="badge text-bg-warning">{{ entry.toReview }}</span>{% else %}0{% endif %}
+                                </td>
+                                <td data-testid="catalog-assistant-models-last-deposit">
+                                    {% if entry.lastDepositAt %}{{ entry.lastDepositAt|date('Y-m-d H:i') }}{% else %}<span class="text-muted">{{ 'None'|trans({}, domain) }}</span>{% endif %}
+                                </td>
+                                <td>
+                                    <a href="{{ path('catalogassistant.review', {id: model.id}) }}" data-testid="catalog-assistant-models-review">{{ 'Review'|trans({}, domain) }}</a>
+                                    ·
+                                    <a href="{{ path('catalogassistant.writing.show', {id: model.id}) }}" data-testid="catalog-assistant-models-writing">{{ 'Writing'|trans({}, domain) }}</a>
+                                    ·
+                                    <a href="{{ path('catalogassistant.features.show', {id: model.id}) }}" data-testid="catalog-assistant-models-features">{{ 'Feature reference'|trans({}, domain) }}</a>
+                                    {% if model.profileId %}
+                                        ·
+                                        <a href="{{ path('csvimporter.index') }}" data-testid="catalog-assistant-models-profile">{{ 'Import profile'|trans({}, domain) }}</a>
+                                    {% endif %}
+                                </td>
+                                {% if can_update %}
+                                    <td class="text-end">
+                                        <button type="button" class="btn btn-sm btn-outline-danger" data-bs-toggle="modal" data-bs-target="#catalog-assistant-model-remove-{{ model.id }}" data-testid="catalog-assistant-models-remove-{{ model.id }}">
+                                            <i class="bi bi-trash" aria-hidden="true"></i> {{ 'Delete'|trans({}, domain) }}
+                                        </button>
+                                    </td>
+                                {% endif %}
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        {% if can_update %}
+            {% for entry in models %}
+                {{ component('BoConfirmDialog', {
+                    id: 'catalog-assistant-model-remove-' ~ entry.model.id,
+                    title: 'Delete this supplier model?'|trans({}, domain),
+                    message: 'The model "%name%", its series of columns, its writing and analysis runs, its proposals and the import profile it created will be deleted. The products already imported stay.'|trans({'%name%': entry.model.name}, domain),
+                    formAction: path('catalogassistant.model.delete', {id: entry.model.id}),
+                    confirmLabel: 'Delete the model'|trans({}, domain),
+                    cancelLabel: 'Cancel'|trans({}, domain),
+                    testid: 'catalog-assistant-models-remove-' ~ entry.model.id ~ '-dialog',
+                }) }}
+            {% endfor %}
+        {% endif %}
+    {% endif %}
+</div>

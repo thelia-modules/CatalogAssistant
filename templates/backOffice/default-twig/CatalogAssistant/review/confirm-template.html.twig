@@ -1,0 +1,52 @@
+{% extends '@BackOfficeDefaultTwig/base.html.twig' %}
+{% set domain = 'catalogassistant.bo.default-twig' %}
+
+{% block title %}{{ 'Confirm the change of template'|trans({}, domain) }} - {{ model.name }}{% endblock %}
+{% block body_testid %}catalog-assistant-review-confirm-template{% endblock %}
+
+{% block breadcrumb %}
+    <nav aria-label="breadcrumb" class="mb-3">
+        <ol class="breadcrumb">
+            <li class="breadcrumb-item"><a href="{{ path('admin.home') }}">{{ 'Home'|trans }}</a></li>
+            <li class="breadcrumb-item"><a href="{{ path('admin.tools.index') }}">{{ 'Tools'|trans }}</a></li>
+            <li class="breadcrumb-item"><a href="{{ path('catalogassistant.index') }}">{{ 'Catalog assistant'|trans({}, domain) }}</a></li>
+            <li class="breadcrumb-item text-break">{{ model.name }}</li>
+            <li class="breadcrumb-item"><a href="{{ cancel_url }}">{{ 'Review'|trans({}, domain) }}</a></li>
+            <li class="breadcrumb-item active" aria-current="page">{{ 'Confirm the change of template'|trans({}, domain) }}</li>
+        </ol>
+    </nav>
+{% endblock %}
+
+{% block content %}
+    <div class="container-fluid" data-testid="catalog-assistant-review-confirm-template-page">
+        <h1 class="h3 mb-3">{{ 'Confirm the change of template'|trans({}, domain) }}</h1>
+
+        <div class="card">
+            <div class="card-body">
+                <div class="alert alert-danger" role="alert" data-testid="catalog-assistant-review-impact"
+                     data-feature-values="{{ impact.featureValues }}" data-variants="{{ impact.variants }}">
+                    {{ 'Changing the template of the product %reference% to "%template%" removes %values% feature values and %variants% variants, prices and stocks of these variants included. This cannot be undone.'|trans({
+                        '%reference%': reference,
+                        '%template%': target_title is null ? 'no template'|trans({}, domain) : target_title,
+                        '%values%': impact.featureValues,
+                        '%variants%': impact.variants,
+                    }, domain) }}
+                </div>
+
+                <form method="post" action="{{ path('catalogassistant.review.correct', {id: model.id, productId: product_id}) }}" class="d-flex flex-wrap gap-2" data-testid="catalog-assistant-review-confirm-template-form">
+                    <input type="hidden" name="_token" value="{{ assignToken() }}">
+                    <input type="hidden" name="field" value="template">
+                    <input type="hidden" name="value" value="{{ target is null ? '' : target }}">
+                    <input type="hidden" name="confirm" value="1">
+                    <input type="hidden" name="expected_values" value="{{ impact.featureValues }}">
+                    <input type="hidden" name="expected_variants" value="{{ impact.variants }}">
+                    {% for name, value in position %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+                    <button type="submit" class="btn btn-danger" data-testid="catalog-assistant-review-confirm-template-submit">
+                        <i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ 'Change the template and remove them'|trans({}, domain) }}
+                    </button>
+                    <a class="btn btn-outline-secondary" href="{{ cancel_url }}" data-testid="catalog-assistant-review-confirm-template-cancel">{{ 'Cancel'|trans({}, domain) }}</a>
+                </form>
+            </div>
+        </div>
+    </div>
+{% endblock %}

@@ -1,0 +1,165 @@
+{% extends 'CatalogAssistant/deposit/layout.html.twig' %}
+{% set domain = 'catalogassistant.bo.default-twig' %}
+
+{% block screen_title %}{{ 'Questions of the analysis'|trans({}, domain) }}{% endblock %}
+{% block body_testid %}catalog-assistant-series-show{% endblock %}
+{% block screen_testid %}catalog-assistant-series-page{% endblock %}
+
+{% macro answer_form(question, series, fields, can_create, buttonLabel) %}
+    {% set domain = 'catalogassistant.bo.default-twig' %}
+    <form method="post" action="{{ path('catalogassistant.series.answer', {id: series.id}) }}" class="row g-2 align-items-end" data-testid="catalog-assistant-series-answer-form" data-question="{{ question.id }}">
+        <input type="hidden" name="_token" value="{{ assignToken() }}">
+        <input type="hidden" name="question" value="{{ question.id }}">
+        {% if question.form == 'column' %}
+            <div class="col-auto">
+                <label class="form-label small mb-0" for="catalog-assistant-series-field-{{ question.id }}">{{ 'Holds'|trans({}, domain) }}</label>
+                <select class="form-select form-select-sm" id="catalog-assistant-series-field-{{ question.id }}" name="answer[field]" data-testid="catalog-assistant-series-field">
+                    <option value="ignore" {{ (question.answer.field|default('') == 'ignore') ? 'selected' : '' }}>{{ 'Ignored'|trans({}, domain) }}</option>
+                    {% for field in fields %}
+                        <option value="{{ field }}" {{ (question.answer.field|default('') == field) ? 'selected' : '' }}>{{ field }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-auto">
+                <label class="form-label small mb-0" for="catalog-assistant-series-name-{{ question.id }}">{{ 'Name of the feature or attribute'|trans({}, domain) }}</label>
+                <input class="form-control form-control-sm" type="text" id="catalog-assistant-series-name-{{ question.id }}" name="answer[name]" value="{{ question.answer.name|default('') }}" data-testid="catalog-assistant-series-name">
+            </div>
+            <div class="col-auto">
+                <label class="form-label small mb-0" for="catalog-assistant-series-locale-{{ question.id }}">{{ 'Language'|trans({}, domain) }}</label>
+                <input class="form-control form-control-sm" type="text" size="6" id="catalog-assistant-series-locale-{{ question.id }}" name="answer[locale]" value="{{ question.answer.locale|default('') }}" placeholder="fr_FR" data-testid="catalog-assistant-series-locale">
+            </div>
+        {% elseif question.form == 'accept' %}
+            <div class="col-auto">
+                <select class="form-select form-select-sm" name="answer[accept]" aria-label="{{ 'Answer'|trans({}, domain) }}" data-testid="catalog-assistant-series-accept-choice">
+                    <option value="1" selected>{{ 'Apply it'|trans({}, domain) }}</option>
+                    <option value="0">{{ 'Leave it'|trans({}, domain) }}</option>
+                </select>
+            </div>
+        {% elseif question.form == 'category' %}
+            <div class="col-auto">
+                <label class="form-label small mb-0" for="catalog-assistant-series-category-{{ question.id }}">{{ 'Category (path like "Helmets > Jet")'|trans({}, domain) }}</label>
+                <input class="form-control form-control-sm" type="text" size="36" list="catalog-assistant-series-choices-{{ question.id }}" id="catalog-assistant-series-category-{{ question.id }}" name="answer[category]" value="{{ question.answer.category|default('') }}" data-testid="catalog-assistant-series-category">
+                <datalist id="catalog-assistant-series-choices-{{ question.id }}">
+                    {% for choice in question.choices %}<option value="{{ choice }}"></option>{% endfor %}
+                </datalist>
+            </div>
+        {% else %}
+            <div class="col-auto">
+                <label class="form-label small mb-0" for="catalog-assistant-series-value-{{ question.id }}">{{ 'Value in the shop'|trans({}, domain) }}</label>
+                <input class="form-control form-control-sm" type="text" size="30" list="catalog-assistant-series-choices-{{ question.id }}" id="catalog-assistant-series-value-{{ question.id }}" name="answer[value]" value="{{ question.answer.value|default('') }}" data-testid="catalog-assistant-series-value">
+                <datalist id="catalog-assistant-series-choices-{{ question.id }}">
+                    {% for choice in question.choices %}<option value="{{ choice }}"></option>{% endfor %}
+                </datalist>
+            </div>
+        {% endif %}
+        {% if can_create %}
+            <div class="col-auto">
+                <button type="submit" class="btn btn-sm btn-primary" data-testid="catalog-assistant-series-answer">{{ buttonLabel }}</button>
+            </div>
+        {% endif %}
+    </form>
+{% endmacro %}
+
+{% block screen_content %}
+    {% import _self as ui %}
+
+    <p class="mb-3" data-testid="catalog-assistant-series-summary">
+        <span class="badge text-bg-{{ series.open ? 'primary' : 'success' }}" data-testid="catalog-assistant-series-status" data-status="{{ series.status }}">{{ series.open ? 'Open'|trans({}, domain) : 'Closed'|trans({}, domain) }}</span>
+        <span class="ms-2 text-break" data-testid="catalog-assistant-series-name">{{ series.name }}</span>
+        {% if deposit %}
+            · <a href="{{ path('catalogassistant.deposit.show', {id: deposit.id}) }}" data-testid="catalog-assistant-series-deposit-link">{{ 'Deposit %id%'|trans({'%id%': deposit.id}, domain) }}</a>
+        {% endif %}
+        {% if model_id %}
+            · <a href="{{ path('catalogassistant.features.show', {id: model_id}) }}" data-testid="catalog-assistant-series-features-link">{{ 'Feature reference'|trans({}, domain) }}</a>
+        {% endif %}
+    </p>
+
+    <div class="card mb-4" data-testid="catalog-assistant-series-columns">
+        <div class="card-header">{{ 'What each column of the file holds'|trans({}, domain) }}</div>
+        {% if columns is empty %}
+            <div class="card-body text-muted" data-testid="catalog-assistant-series-columns-empty">{{ 'No column to show: the files of the deposit are not available.'|trans({}, domain) }}</div>
+        {% else %}
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th scope="col">{{ 'Column of the file'|trans({}, domain) }}</th>
+                            <th scope="col">{{ 'Holds'|trans({}, domain) }}</th>
+                            <th scope="col">{{ 'Examples'|trans({}, domain) }}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for column in columns %}
+                            <tr data-testid="catalog-assistant-series-column">
+                                <th scope="row" class="fw-normal text-break" data-testid="catalog-assistant-series-column-header">{{ column.header }}</th>
+                                <td data-testid="catalog-assistant-series-column-target">
+                                    {% if column.field %}
+                                        {{ column.field }}{% if column.name %} "<span class="text-break">{{ column.name }}</span>"{% endif %}{% if column.locale %} ({{ column.locale }}){% endif %}
+                                        {% if column.proposed %}<span class="badge text-bg-warning ms-1" data-testid="catalog-assistant-series-column-proposed">{{ 'Proposed'|trans({}, domain) }}</span>{% endif %}
+                                    {% else %}
+                                        <span class="text-muted">{{ 'Ignored'|trans({}, domain) }}</span>
+                                    {% endif %}
+                                </td>
+                                <td class="small text-break" data-testid="catalog-assistant-series-column-examples">
+                                    {% for example in column.examples %}<span class="badge text-bg-light border me-1">{{ example }}</span>{% endfor %}
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% endif %}
+    </div>
+
+    <div class="card mb-4" data-testid="catalog-assistant-series-questions">
+        <div class="card-header">{{ 'Open questions'|trans({}, domain) }} ({{ open_questions|length }})</div>
+        {% if open_questions is empty %}
+            <div class="card-body text-muted" data-testid="catalog-assistant-series-no-question">{{ 'No question is left open.'|trans({}, domain) }}</div>
+        {% else %}
+            <ul class="list-group list-group-flush">
+                {% for question in open_questions %}
+                    <li class="list-group-item" data-testid="catalog-assistant-series-question" data-kind="{{ question.kind }}" data-question="{{ question.id }}">
+                        <p class="mb-1 text-break" data-testid="catalog-assistant-series-label">{{ question.label|trans(question.parameters, domain) }}</p>
+                        <p class="small text-muted mb-2">
+                            <span class="badge text-bg-{{ question.above_threshold ? 'success' : 'warning' }}" data-testid="catalog-assistant-series-certainty">{{ 'Certainty %percent% %'|trans({'%percent%': question.certainty_percent}, domain) }}</span>
+                            <span data-testid="catalog-assistant-series-rows">{{ '%count% line(s)'|trans({'%count%': question.rows}, domain) }}</span>
+                            {% if question.creates %}<span class="badge text-bg-info" data-testid="catalog-assistant-series-creates">{{ 'Creates something in the shop'|trans({}, domain) }}</span>{% endif %}
+                            {% if question.reason %}<span class="text-break" data-testid="catalog-assistant-series-reason"> · {{ question.reason }}</span>{% endif %}
+                        </p>
+                        {{ ui.answer_form(question, series, fields, can_create, 'Answer'|trans({}, domain)) }}
+                    </li>
+                {% endfor %}
+            </ul>
+        {% endif %}
+    </div>
+
+    {% if answered_questions is not empty %}
+        <div class="card mb-4" data-testid="catalog-assistant-series-answered">
+            <div class="card-header">{{ 'Answered questions'|trans({}, domain) }} ({{ answered_questions|length }})</div>
+            <ul class="list-group list-group-flush">
+                {% for question in answered_questions %}
+                    <li class="list-group-item small text-break" data-testid="catalog-assistant-series-answered-question">{{ question.label|trans(question.parameters, domain) }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+    {% endif %}
+
+    {% if series.open and can_create %}
+        <div class="card mb-4" data-testid="catalog-assistant-series-actions">
+            <div class="card-body">
+                <form method="post" action="{{ path('catalogassistant.series.accept', {id: series.id}) }}" class="mb-3" data-testid="catalog-assistant-series-accept-form">
+                    <input type="hidden" name="_token" value="{{ assignToken() }}">
+                    <button type="submit" class="btn btn-outline-primary" data-testid="catalog-assistant-series-accept-all" {{ blockwise == 0 ? 'disabled' : '' }}>{{ 'Accept everything above the threshold (%percent% %)'|trans({'%percent%': threshold_percent}, domain) }} ({{ blockwise }})</button>
+                </form>
+                <form method="post" action="{{ path('catalogassistant.series.finish', {id: series.id}) }}" data-testid="catalog-assistant-series-finish-form">
+                    <input type="hidden" name="_token" value="{{ assignToken() }}">
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="checkbox" id="catalog-assistant-series-unanswered" name="accept_unanswered" value="1" data-testid="catalog-assistant-series-accept-unanswered">
+                        <label class="form-check-label" for="catalog-assistant-series-unanswered">{{ 'Take the proposed answer of the questions left open; the sheets they touch will be marked "to review".'|trans({}, domain) }}</label>
+                    </div>
+                    <button type="submit" class="btn btn-primary" data-testid="catalog-assistant-series-finish">{{ 'Finish and save the supplier model'|trans({}, domain) }}</button>
+                </form>
+            </div>
+        </div>
+    {% endif %}
+{% endblock %}

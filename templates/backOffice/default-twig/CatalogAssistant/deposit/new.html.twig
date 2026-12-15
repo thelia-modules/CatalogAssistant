@@ -1,0 +1,40 @@
+{% extends 'CatalogAssistant/deposit/layout.html.twig' %}
+{% set domain = 'catalogassistant.bo.default-twig' %}
+
+{% block screen_title %}{{ 'New deposit'|trans({}, domain) }}{% endblock %}
+{% block body_testid %}catalog-assistant-deposit-new{% endblock %}
+{% block screen_testid %}catalog-assistant-deposit-page{% endblock %}
+
+{% block screen_content %}
+    {% if can_create %}
+        <form method="post" action="{{ path('catalogassistant.deposit.create') }}" enctype="multipart/form-data" data-testid="catalog-assistant-deposit-form">
+            <input type="hidden" name="_token" value="{{ assignToken() }}">
+            <div class="card mb-4">
+                <div class="card-body">
+                    <div class="mb-3">
+                        <label class="form-label" for="catalog-assistant-deposit-files">{{ 'Files of the supplier'|trans({}, domain) }}</label>
+                        <input class="form-control" type="file" id="catalog-assistant-deposit-files" name="files[]" multiple required accept=".csv,.tsv,.txt,.xlsx" data-testid="catalog-assistant-deposit-files">
+                        <div class="form-text">{{ 'From 1 to %max% files, .csv, .tsv, .txt or .xlsx, at most %file% MB each and %total% MB together.'|trans({'%max%': max_files, '%file%': max_file_megabytes, '%total%': max_deposit_megabytes}, domain) }}</div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="catalog-assistant-deposit-supplier">{{ 'Supplier'|trans({}, domain) }}</label>
+                        <select class="form-select" id="catalog-assistant-deposit-supplier" name="supplier" data-testid="catalog-assistant-deposit-supplier">
+                            {% for model in models %}
+                                <option value="{{ model.id }}">{{ model.name }}</option>
+                            {% endfor %}
+                            <option value="new" {{ models is empty ? 'selected' : '' }}>{{ 'A new supplier'|trans({}, domain) }}</option>
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="catalog-assistant-deposit-name">{{ 'Name of the new supplier'|trans({}, domain) }}</label>
+                        <input class="form-control" type="text" id="catalog-assistant-deposit-name" name="model_name" maxlength="{{ max_name_length }}" data-testid="catalog-assistant-deposit-name">
+                        <div class="form-text">{{ 'Used only when "A new supplier" is chosen above.'|trans({}, domain) }}</div>
+                    </div>
+                    <button type="submit" class="btn btn-primary" data-testid="catalog-assistant-deposit-submit">{{ 'Deposit the files'|trans({}, domain) }}</button>
+                </div>
+            </div>
+        </form>
+    {% else %}
+        <div class="alert alert-info" data-testid="catalog-assistant-deposit-readonly">{{ 'You may read the screens of the assistant but not deposit files.'|trans({}, domain) }}</div>
+    {% endif %}
+{% endblock %}

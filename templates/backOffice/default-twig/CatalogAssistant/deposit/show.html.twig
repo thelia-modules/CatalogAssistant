@@ -1,0 +1,219 @@
+{% extends 'CatalogAssistant/deposit/layout.html.twig' %}
+{% set domain = 'catalogassistant.bo.default-twig' %}
+
+{% block screen_title %}{{ 'Deposit %id%'|trans({'%id%': deposit.id}, domain) }}{% endblock %}
+{% block body_testid %}catalog-assistant-deposit-show{% endblock %}
+{% block screen_testid %}catalog-assistant-deposit-page{% endblock %}
+
+{% block head_extra %}
+    {% if refresh_round is not null %}<meta http-equiv="refresh" content="{{ refresh_seconds }};url={{ path('catalogassistant.deposit.show', {id: deposit.id, round: refresh_round}) }}">{% endif %}
+{% endblock %}
+
+{% macro badge(status, testid) %}
+    {% set domain = 'catalogassistant.bo.default-twig' %}
+    {% set labels = {
+        queued: 'Waiting'|trans({}, domain),
+        running: 'Running'|trans({}, domain),
+        done: 'Done'|trans({}, domain),
+        failed: 'Failed'|trans({}, domain),
+        draft: 'Waiting'|trans({}, domain),
+    } %}
+    {% set colors = { queued: 'secondary', draft: 'secondary', running: 'primary', done: 'success', failed: 'danger' } %}
+    <span class="badge text-bg-{{ colors[status]|default('secondary') }}" data-testid="{{ testid }}" data-status="{{ status }}">{{ labels[status]|default(status) }}</span>
+{% endmacro %}
+
+{% block screen_content %}
+    {% import _self as ui %}
+
+    <div class="card mb-4" data-testid="catalog-assistant-deposit-files-card">
+        <div class="card-header">{{ 'Deposited files'|trans({}, domain) }}</div>
+        <ul class="list-group list-group-flush">
+            {% for file in files %}
+                <li class="list-group-item d-flex justify-content-between" data-testid="catalog-assistant-deposit-file">
+                    <span class="text-break" data-testid="catalog-assistant-deposit-file-name">{{ file.name }}</span>
+                    <span class="text-muted small">{{ (file.size / 1024)|round(1) }} KB</span>
+                </li>
+            {% endfor %}
+        </ul>
+        <div class="card-footer small text-muted" data-testid="catalog-assistant-deposit-supplier">
+            {% if model %}
+                {{ 'Supplier'|trans({}, domain) }} : <strong class="text-break">{{ model.name }}</strong>
+            {% elseif deposit.modelName %}
+                {{ 'New supplier'|trans({}, domain) }} : <strong class="text-break">{{ deposit.modelName }}</strong>
+            {% else %}
+                {{ 'No supplier model: it was removed.'|trans({}, domain) }}
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="card mb-4" data-testid="catalog-assistant-deposit-recognition">
+        <div class="card-header">{{ 'What the files look like'|trans({}, domain) }}</div>
+        <div class="card-body">
+            {% if recognition is null %}
+                <div class="alert alert-warning mb-0" data-testid="catalog-assistant-deposit-files-missing">{{ 'The files of the deposit cannot be read any more: deposit them again.'|trans({}, domain) }}</div>
+            {% elseif recognition.status == 'recognized' %}
+                <p class="mb-0" data-testid="catalog-assistant-deposit-recognized" data-status="recognized">
+                    {{ 'The files look like the supplier'|trans({}, domain) }}
+                    <strong class="text-break">{{ recognition.candidates[0].name }}</strong> ({{ recognition.candidates[0].percent }} %).
+                </p>
+            {% elseif model and recognition.status == 'ambiguous' %}
+                <p class="mb-1" data-testid="catalog-assistant-deposit-chosen" data-status="chosen">
+                    {{ 'The files are deposited for the supplier you chose:'|trans({}, domain) }}
+                    <strong class="text-break">{{ model.name }}</strong>.
+                </p>
+                {% set alike = recognition.candidates|filter(candidate => candidate.modelId != model.id) %}
+                {% if alike %}
+                    <p class="mb-1 small text-muted" data-testid="catalog-assistant-deposit-alike">{{ 'The files also look like:'|trans({}, domain) }}</p>
+                    <ul class="mb-0 small text-muted">
+                        {% for candidate in alike %}
+                            <li data-testid="catalog-assistant-deposit-candidate"><span class="text-break">{{ candidate.name }}</span> ({{ candidate.percent }} %)</li>
+                        {% endfor %}
+                    </ul>
+                {% endif %}
+            {% elseif recognition.status == 'ambiguous' %}
+                <p class="mb-1" data-testid="catalog-assistant-deposit-ambiguous" data-status="ambiguous">{{ 'The files look like two suppliers: they cannot be told apart.'|trans({}, domain) }}</p>
+                <ul class="mb-0">
+                    {% for candidate in recognition.candidates %}
+                        <li data-testid="catalog-assistant-deposit-candidate"><span class="text-break">{{ candidate.name }}</span> ({{ candidate.percent }} %)</li>
+                    {% endfor %}
+                </ul>
+            {% else %}
+                <p class="mb-0" data-testid="catalog-assistant-deposit-unknown" data-status="unknown">{{ 'No supplier of the assistant looks like these files.'|trans({}, domain) }}</p>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="card mb-4" data-testid="catalog-assistant-deposit-analysis">
+        <div class="card-header">{{ 'Analysis'|trans({}, domain) }}</div>
+        <div class="card-body">
+            {% if analysis is null %}
+                <p class="text-muted" data-testid="catalog-assistant-deposit-analysis-none">{{ 'The files are not analysed yet. The analysis reads a sample of them and calls the AI.'|trans({}, domain) }}</p>
+            {% else %}
+                <p class="mb-2" role="status">{{ ui.badge(analysis.status, 'catalog-assistant-deposit-analysis-status') }}</p>
+
+                {% if analysis.status == 'queued' and analysis.not_started %}
+                    <div class="alert alert-warning" data-testid="catalog-assistant-deposit-no-worker">
+                        {{ 'No worker took the analysis. Start one with this command:'|trans({}, domain) }}
+                        <code data-testid="catalog-assistant-deposit-command">{{ console_command }}</code>
+                    </div>
+                {% endif %}
+
+                {% if analysis.status == 'running' and analysis.stale %}
+                    <div class="alert alert-warning" data-testid="catalog-assistant-deposit-stale">{{ 'The analysis has not moved for a long time: its worker was lost. Start it again.'|trans({}, domain) }}</div>
+                {% endif %}
+
+                {% if analysis.status == 'failed' %}
+                    <div class="alert alert-danger" data-testid="catalog-assistant-deposit-analysis-error">
+                        {{ analysis.error|trans(analysis.error_parameters, domain) }}
+                        {% if analysis.retry_later %}<strong data-testid="catalog-assistant-deposit-retry-later">{{ 'Try again later.'|trans({}, domain) }}</strong>{% endif %}
+                    </div>
+                {% endif %}
+
+                {% if analysis.status == 'done' %}
+                    <div data-testid="catalog-assistant-deposit-outcome" data-outcome="{{ analysis.outcome_status }}">
+                        {% if analysis.outcome_status == 'ambiguous' %}
+                            <p>{{ 'Two suppliers fit the files: the assistant did not choose.'|trans({}, domain) }}</p>
+                            <ul>
+                                {% for candidate in analysis.candidates %}
+                                    <li data-testid="catalog-assistant-deposit-outcome-candidate"><span class="text-break">{{ candidate.modelName }}</span> ({{ (candidate.score * 100)|round }} %)</li>
+                                {% endfor %}
+                            </ul>
+                        {% elseif analysis.series_id %}
+                            <p>
+                                {{ 'The analysis has questions for you.'|trans({}, domain) }}
+                                <a class="btn btn-sm btn-primary ms-2" href="{{ path('catalogassistant.series.show', {id: analysis.series_id}) }}" data-testid="catalog-assistant-deposit-series-link">{{ 'Answer the questions'|trans({}, domain) }}</a>
+                            </p>
+                        {% else %}
+                            <p data-testid="catalog-assistant-deposit-model-ready">{{ 'The supplier model is ready: nothing to ask.'|trans({}, domain) }}</p>
+                        {% endif %}
+                        <p class="small text-muted mb-0" data-testid="catalog-assistant-deposit-cost">
+                            {{ 'Cost of the analysis'|trans({}, domain) }} : <span data-testid="catalog-assistant-deposit-cost-value">{{ analysis.cost }}</span> ·
+                            {{ 'AI calls'|trans({}, domain) }} : <span data-testid="catalog-assistant-deposit-requests-value">{{ analysis.requests }}</span>
+                        </p>
+                    </div>
+                {% endif %}
+            {% endif %}
+
+            {% if can_create and (analysis is null or analysis.status in ['done', 'failed'] or (analysis.status == 'running' and analysis.stale)) %}
+                {% if analysis is not null and analysis.status == 'failed' and analysis.retry_later %}
+                    <form method="post" action="{{ path('catalogassistant.deposit.analyse', {id: deposit.id}) }}" class="mt-2" data-testid="catalog-assistant-deposit-resume-form">
+                        <input type="hidden" name="_token" value="{{ assignToken() }}">
+                        <input type="hidden" name="resume" value="1">
+                        <button type="submit" class="btn btn-outline-primary" data-testid="catalog-assistant-deposit-resume">{{ 'Try again'|trans({}, domain) }}</button>
+                    </form>
+                {% else %}
+                    <form method="post" action="{{ path('catalogassistant.deposit.analyse', {id: deposit.id}) }}" class="mt-2" data-testid="catalog-assistant-deposit-analyse-form">
+                        <input type="hidden" name="_token" value="{{ assignToken() }}">
+                        <button type="submit" class="btn btn-primary" data-testid="catalog-assistant-deposit-analyse">{{ analysis is null ? 'Analyse the files'|trans({}, domain) : 'Analyse again'|trans({}, domain) }}</button>
+                    </form>
+                {% endif %}
+            {% elseif can_create and analysis is not null and analysis.status == 'queued' and analysis.not_started %}
+                <form method="post" action="{{ path('catalogassistant.deposit.analyse', {id: deposit.id}) }}" class="mt-2" data-testid="catalog-assistant-deposit-resume-form">
+                    <input type="hidden" name="_token" value="{{ assignToken() }}">
+                    <input type="hidden" name="resume" value="1">
+                    <button type="submit" class="btn btn-outline-primary" data-testid="catalog-assistant-deposit-resume">{{ 'Hand the analysis out again'|trans({}, domain) }}</button>
+                </form>
+            {% endif %}
+        </div>
+    </div>
+
+    {% if model %}
+        <div class="card mb-4" data-testid="catalog-assistant-deposit-import-card">
+            <div class="card-header">{{ 'Simulation and import'|trans({}, domain) }}</div>
+            <div class="card-body">
+                <h2 class="h6">{{ 'Simulation'|trans({}, domain) }}</h2>
+                {% if simulation %}
+                    <p class="mb-2">
+                        {{ ui.badge(simulation.status, 'catalog-assistant-deposit-simulation-status') }}
+                        <a class="ms-2" href="{{ path('csvimporter.job', {id: simulation.id}) }}" data-testid="catalog-assistant-deposit-simulation-link">{{ 'Preview and report of the simulation'|trans({}, domain) }}</a>
+                    </p>
+                    <p class="small text-muted" data-testid="catalog-assistant-deposit-simulation-right">{{ 'The preview and the report open in the screen of the catalog import: reading them needs the view right of that module too.'|trans({}, domain) }}</p>
+                {% else %}
+                    <p class="text-muted" data-testid="catalog-assistant-deposit-simulation-none">{{ 'Nothing is simulated yet. A simulation changes nothing in the catalog.'|trans({}, domain) }}</p>
+                {% endif %}
+                {% if can_create %}
+                    <form method="post" action="{{ path('catalogassistant.deposit.simulate', {id: deposit.id}) }}" class="mb-4" data-testid="catalog-assistant-deposit-simulate-form">
+                        <input type="hidden" name="_token" value="{{ assignToken() }}">
+                        <button type="submit" class="btn btn-outline-primary" data-testid="catalog-assistant-deposit-simulate">{{ simulation ? 'Simulate again'|trans({}, domain) : 'Simulate the import'|trans({}, domain) }}</button>
+                    </form>
+                {% endif %}
+
+                <h2 class="h6">{{ 'Import'|trans({}, domain) }}</h2>
+                {% if import_job %}
+                    <p class="mb-2">
+                        {{ ui.badge(import_job.status, 'catalog-assistant-deposit-import-status') }}
+                        <a class="ms-2" href="{{ path('csvimporter.job', {id: import_job.id}) }}" data-testid="catalog-assistant-deposit-import-link">{{ 'Report of the import'|trans({}, domain) }}</a>
+                    </p>
+                {% endif %}
+                {% if import_job and import_job.status == 'done' %}
+                    <p class="mb-0" data-testid="catalog-assistant-deposit-next">
+                        <a class="btn btn-sm btn-primary" href="{{ path('catalogassistant.writing.show', {id: model.id}) }}" data-testid="catalog-assistant-deposit-writing-link">{{ 'Write the texts of the sheets'|trans({}, domain) }}</a>
+                        <a class="btn btn-sm btn-outline-primary" href="{{ path('catalogassistant.review', {id: model.id}) }}" data-testid="catalog-assistant-deposit-review-link">{{ 'Review the sheets'|trans({}, domain) }}</a>
+                    </p>
+                {% elseif can_update and import_open %}
+                    {% if simulation and simulation.finished %}
+                        <form method="post" action="{{ path('catalogassistant.deposit.import', {id: deposit.id}) }}" data-testid="catalog-assistant-deposit-import-form">
+                            <input type="hidden" name="_token" value="{{ assignToken() }}">
+                            <div class="form-check mb-2">
+                                <input class="form-check-input" type="checkbox" id="catalog-assistant-deposit-confirm" name="confirm" value="1" data-testid="catalog-assistant-deposit-confirm">
+                                <label class="form-check-label" for="catalog-assistant-deposit-confirm">{{ 'I have read the simulation: create and update the products of the catalog.'|trans({}, domain) }}</label>
+                            </div>
+                            <button type="submit" class="btn btn-danger" data-testid="catalog-assistant-deposit-import">{{ 'Import into the catalog'|trans({}, domain) }}</button>
+                        </form>
+                    {% else %}
+                        <p class="text-muted mb-0" data-testid="catalog-assistant-deposit-import-wait">{{ 'The import is offered once a simulation is done.'|trans({}, domain) }}</p>
+                    {% endif %}
+                {% elseif not import_job %}
+                    <p class="text-muted mb-0" data-testid="catalog-assistant-deposit-import-denied">{{ 'Importing needs the update right of the assistant.'|trans({}, domain) }}</p>
+                {% endif %}
+            </div>
+        </div>
+    {% endif %}
+
+    {% if refresh_round is not null %}
+        <p class="small text-muted" data-testid="catalog-assistant-deposit-refresh">
+            {{ 'This page refreshes by itself.'|trans({}, domain) }}
+            <a href="{{ path('catalogassistant.deposit.show', {id: deposit.id, round: max_refresh_round}) }}">{{ 'Stop refreshing'|trans({}, domain) }}</a>
+        </p>
+    {% endif %}
+{% endblock %}

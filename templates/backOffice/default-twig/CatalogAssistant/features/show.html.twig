@@ -1,0 +1,186 @@
+{% extends 'CatalogAssistant/deposit/layout.html.twig' %}
+{% set domain = 'catalogassistant.bo.default-twig' %}
+
+{% block screen_title %}{{ 'Feature reference'|trans({}, domain) }}{% endblock %}
+{% block body_testid %}catalog-assistant-features-show{% endblock %}
+{% block screen_testid %}catalog-assistant-features-page{% endblock %}
+
+{% block head_extra %}
+    {% if refresh_round is not null %}<meta http-equiv="refresh" content="{{ refresh_seconds }};url={{ path('catalogassistant.features.show', {id: model.id, round: refresh_round}) }}">{% endif %}
+{% endblock %}
+
+{% block screen_content %}
+    <p class="mb-3" data-testid="catalog-assistant-features-summary">
+        <strong class="text-break" data-testid="catalog-assistant-features-model">{{ model.name }}</strong>
+        · <span data-testid="catalog-assistant-features-kept">{{ '%count% feature(s) kept'|trans({'%count%': kept_features}, domain) }}</span>
+        · <span data-testid="catalog-assistant-features-dropped">{{ '%count% feature(s) left out'|trans({'%count%': dropped_features}, domain) }}</span>
+    </p>
+
+    {% if preparation is not null and preparation.status != 'done' %}
+        {% set labels = {queued: 'Waiting'|trans({}, domain), running: 'Running'|trans({}, domain), failed: 'Failed'|trans({}, domain)} %}
+        {% set colors = {queued: 'secondary', running: 'primary', failed: 'danger'} %}
+        <div class="card mb-4" data-testid="catalog-assistant-features-preparation">
+            <div class="card-header">{{ 'Preparation of the proposal'|trans({}, domain) }}</div>
+            <div class="card-body">
+                <p class="mb-2" role="status"><span class="badge text-bg-{{ colors[preparation.status]|default('secondary') }}" data-testid="catalog-assistant-features-preparation-status" data-status="{{ preparation.status }}">{{ labels[preparation.status]|default(preparation.status) }}</span></p>
+
+                {% if preparation.status == 'queued' and preparation.not_started %}
+                    <div class="alert alert-warning" data-testid="catalog-assistant-features-no-worker">
+                        {{ 'No worker took the preparation. Start one with this command:'|trans({}, domain) }}
+                        <code data-testid="catalog-assistant-features-command">{{ console_command }}</code>
+                    </div>
+                {% endif %}
+
+                {% if preparation.status == 'running' and preparation.stale %}
+                    <div class="alert alert-warning" data-testid="catalog-assistant-features-stale">{{ 'The preparation has not moved for a long time: its worker was lost. Start it again.'|trans({}, domain) }}</div>
+                {% endif %}
+
+                {% if preparation.status == 'failed' %}
+                    <div class="alert alert-danger mb-0" data-testid="catalog-assistant-features-preparation-error">
+                        {{ preparation.error|trans(preparation.error_parameters, domain) }}
+                        {% if preparation.retry_later %}<strong data-testid="catalog-assistant-features-retry-later">{{ 'Try again later.'|trans({}, domain) }}</strong>{% endif %}
+                    </div>
+                {% endif %}
+
+                {% if can_create and preparation.status == 'queued' and preparation.not_started %}
+                    <form method="post" action="{{ path('catalogassistant.features.prepare', {id: model.id}) }}" class="mt-2" data-testid="catalog-assistant-features-resume-form">
+                        <input type="hidden" name="_token" value="{{ assignToken() }}">
+                        <input type="hidden" name="resume" value="1">
+                        <button type="submit" class="btn btn-outline-primary" data-testid="catalog-assistant-features-resume">{{ 'Hand the preparation out again'|trans({}, domain) }}</button>
+                    </form>
+                {% endif %}
+            </div>
+        </div>
+    {% endif %}
+
+    {% if can_create and (preparation is null or not preparation.living) %}
+        <div class="card mb-4" data-testid="catalog-assistant-features-prepare-card">
+            <div class="card-header">{{ 'Prepare a proposal'|trans({}, domain) }}</div>
+            <div class="card-body">
+                {% if deposits is empty %}
+                    <p class="text-muted mb-0" data-testid="catalog-assistant-features-no-deposit">{{ 'No deposit of this supplier: deposit its files first.'|trans({}, domain) }}</p>
+                {% else %}
+                    <p class="small text-muted">{{ 'The AI reads the features of the files of the chosen deposit and proposes which to keep and how to name them. Nothing is written in the shop before you apply the proposal.'|trans({}, domain) }}</p>
+                    <form method="post" action="{{ path('catalogassistant.features.prepare', {id: model.id}) }}" data-testid="catalog-assistant-features-prepare-form">
+                        <input type="hidden" name="_token" value="{{ assignToken() }}">
+                        <div class="mb-3">
+                            <label class="form-label" for="catalog-assistant-features-deposit">{{ 'Deposit'|trans({}, domain) }}</label>
+                            <select class="form-select" id="catalog-assistant-features-deposit" name="deposit" data-testid="catalog-assistant-features-deposit">
+                                {% for deposit in deposits %}
+                                    <option value="{{ deposit.id }}">#{{ deposit.id }} · {{ deposit.createdAt|date('Y-m-d H:i') }} · {% for file in deposit.files %}{{ file.name }}{{ not loop.last ? ', ' : '' }}{% endfor %}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        {% if extra_locales is not empty %}
+                            <fieldset class="mb-3" data-testid="catalog-assistant-features-locales">
+                                <legend class="form-label fs-6">{{ 'Also translate into'|trans({}, domain) }}</legend>
+                                {% for locale in extra_locales %}
+                                    <div class="form-check form-check-inline">
+                                        <input class="form-check-input" type="checkbox" id="catalog-assistant-features-locale-{{ locale }}" name="locales[]" value="{{ locale }}">
+                                        <label class="form-check-label" for="catalog-assistant-features-locale-{{ locale }}">{{ locale }}</label>
+                                    </div>
+                                {% endfor %}
+                            </fieldset>
+                        {% endif %}
+                        <button type="submit" class="btn btn-primary" data-testid="catalog-assistant-features-prepare">{{ proposal ? 'Prepare a new proposal'|trans({}, domain) : 'Prepare a proposal'|trans({}, domain) }}</button>
+                    </form>
+                {% endif %}
+            </div>
+        </div>
+    {% endif %}
+
+    {% if proposal is null %}
+        <div class="alert alert-secondary" data-testid="catalog-assistant-features-none">{{ 'No proposal is waiting for a validation.'|trans({}, domain) }}</div>
+    {% else %}
+        <form method="post" action="{{ path('catalogassistant.features.save', {id: model.id}) }}" data-testid="catalog-assistant-features-form">
+            <input type="hidden" name="_token" value="{{ assignToken() }}">
+            <input type="hidden" name="proposal" value="{{ proposal.id }}">
+            <div class="card mb-4" data-testid="catalog-assistant-features-proposal">
+                <div class="card-header">{{ 'Proposed features'|trans({}, domain) }} ({{ entries|length }}){% if proposal_cost %} · {{ 'cost'|trans({}, domain) }} {{ proposal_cost }}{% endif %}</div>
+                <div class="list-group list-group-flush">
+                    {% for entry in entries %}
+                        <div class="list-group-item" data-testid="catalog-assistant-features-entry" data-keep="{{ entry.keep ? '1' : '0' }}" data-entry="{{ entry.index }}">
+                            <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                                <div class="form-check mb-0">
+                                    <input class="form-check-input" type="checkbox" id="catalog-assistant-features-keep-{{ entry.index }}" name="entries[{{ entry.index }}][keep]" value="1" {{ entry.keep ? 'checked' : '' }} {{ can_create ? '' : 'disabled' }} data-testid="catalog-assistant-features-keep">
+                                    <label class="form-check-label fw-semibold text-break" for="catalog-assistant-features-keep-{{ entry.index }}" data-testid="catalog-assistant-features-supplier-name">{{ entry.name }}</label>
+                                </div>
+                                {% if entry.needs_review %}<span class="badge text-bg-warning" data-testid="catalog-assistant-features-review">{{ 'To check'|trans({}, domain) }}</span>{% endif %}
+                                {% if entry.certainty_percent is not null %}<span class="badge text-bg-light border">{{ 'Certainty %percent% %'|trans({'%percent%': entry.certainty_percent}, domain) }}</span>{% endif %}
+                                {% if entry.origin == 'merchant' %}<span class="badge text-bg-info">{{ 'Corrected by you'|trans({}, domain) }}</span>{% endif %}
+                            </div>
+                            {% if entry.reason %}<p class="small text-muted text-break" data-testid="catalog-assistant-features-reason">{{ entry.reason }}</p>{% endif %}
+                            <div class="row g-2 mb-2">
+                                <div class="col-md-4">
+                                    <label class="form-label small mb-0" for="catalog-assistant-features-feature-{{ entry.index }}">{{ 'Feature of the shop'|trans({}, domain) }}</label>
+                                    <select class="form-select form-select-sm" id="catalog-assistant-features-feature-{{ entry.index }}" name="entries[{{ entry.index }}][feature]" {{ can_create ? '' : 'disabled' }} data-testid="catalog-assistant-features-feature">
+                                        <option value="">{{ 'Create a new feature'|trans({}, domain) }}</option>
+                                        {% for feature in shop_features %}
+                                            <option value="{{ feature.id }}" {{ entry.feature_id == feature.id ? 'selected' : '' }}>{{ feature.title }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
+                                {% for locale in proposal_locales %}
+                                    <div class="col-md-4">
+                                        <label class="form-label small mb-0" for="catalog-assistant-features-name-{{ entry.index }}-{{ locale }}">{{ 'Name'|trans({}, domain) }} ({{ locale }})</label>
+                                        <input class="form-control form-control-sm" type="text" id="catalog-assistant-features-name-{{ entry.index }}-{{ locale }}" name="entries[{{ entry.index }}][names][{{ locale }}]" value="{{ entry.names[locale]|default('') }}" {{ can_create ? '' : 'disabled' }} data-testid="catalog-assistant-features-name">
+                                    </div>
+                                {% endfor %}
+                            </div>
+                            {% if shop_templates is not empty %}
+                                <div class="mb-2" data-testid="catalog-assistant-features-templates">
+                                    <span class="small text-muted me-2">{{ 'Templates'|trans({}, domain) }}</span>
+                                    {% for template in shop_templates %}
+                                        <div class="form-check form-check-inline">
+                                            <input class="form-check-input" type="checkbox" id="catalog-assistant-features-template-{{ entry.index }}-{{ template.id }}" name="entries[{{ entry.index }}][templates][]" value="{{ template.id }}" {{ template.id in entry.template_ids ? 'checked' : '' }} {{ can_create ? '' : 'disabled' }}>
+                                            <label class="form-check-label small" for="catalog-assistant-features-template-{{ entry.index }}-{{ template.id }}">{{ template.name }}</label>
+                                        </div>
+                                    {% endfor %}
+                                </div>
+                            {% endif %}
+                            {% if entry.values is not empty %}
+                                <details data-testid="catalog-assistant-features-values">
+                                    <summary class="small">{{ '%count% value(s)'|trans({'%count%': entry.values|length}, domain) }}</summary>
+                                    <div class="table-responsive mt-2">
+                                        <table class="table table-sm align-middle mb-0">
+                                            <thead>
+                                                <tr>
+                                                    <th scope="col">{{ 'Value in the file'|trans({}, domain) }}</th>
+                                                    {% for locale in proposal_locales %}<th scope="col">{{ locale }}</th>{% endfor %}
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {% for value in entry.values %}
+                                                    <tr data-testid="catalog-assistant-features-value">
+                                                        <th scope="row" class="fw-normal text-break">{{ value.value }}</th>
+                                                        {% for locale in proposal_locales %}
+                                                            <td><input class="form-control form-control-sm" type="text" name="entries[{{ entry.index }}][values][{{ value.index }}][{{ locale }}]" value="{{ value.texts[locale]|default('') }}" aria-label="{{ value.value }} ({{ locale }})" {{ can_create ? '' : 'disabled' }}></td>
+                                                        {% endfor %}
+                                                    </tr>
+                                                {% endfor %}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </details>
+                            {% endif %}
+                        </div>
+                    {% else %}
+                        <div class="list-group-item text-muted" data-testid="catalog-assistant-features-empty">{{ 'The proposal holds nothing new to decide.'|trans({}, domain) }}</div>
+                    {% endfor %}
+                </div>
+            </div>
+            {% if can_create %}
+                <button type="submit" class="btn btn-outline-primary mb-4" data-testid="catalog-assistant-features-save">{{ 'Save the corrections'|trans({}, domain) }}</button>
+            {% endif %}
+        </form>
+
+        {% if can_create %}
+            <form method="post" action="{{ path('catalogassistant.features.apply', {id: model.id}) }}" data-testid="catalog-assistant-features-apply-form">
+                <input type="hidden" name="_token" value="{{ assignToken() }}">
+                <input type="hidden" name="proposal" value="{{ proposal.id }}">
+                <p class="small text-muted">{{ 'Save the corrections first: applying takes the proposal as it is saved. It creates the features and values in the shop and writes them in the supplier model.'|trans({}, domain) }}</p>
+                <button type="submit" class="btn btn-primary" data-testid="catalog-assistant-features-apply">{{ 'Apply the proposal'|trans({}, domain) }}</button>
+            </form>
+        {% endif %}
+    {% endif %}
+{% endblock %}

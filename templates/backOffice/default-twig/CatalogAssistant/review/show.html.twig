@@ -1,0 +1,279 @@
+{% extends '@BackOfficeDefaultTwig/base.html.twig' %}
+{% set domain = 'catalogassistant.bo.default-twig' %}
+
+{% macro field_label(field, domain) %}
+    {%- set known = {'*': 'Every line', '#parent-reference': 'Parent reference', 'writing': 'Writing', 'category': 'Category', 'brand': 'Brand', 'template': 'Template', 'feature': 'Feature'} -%}
+    {{- known[field] is defined ? known[field]|trans({}, domain) : field -}}
+{% endmacro %}
+
+{% block title %}{{ 'Review'|trans({}, domain) }} - {{ model.name }}{% endblock %}
+{% block body_testid %}catalog-assistant-review{% endblock %}
+
+{% block breadcrumb %}
+    <nav aria-label="breadcrumb" class="mb-3">
+        <ol class="breadcrumb">
+            <li class="breadcrumb-item"><a href="{{ path('admin.home') }}">{{ 'Home'|trans }}</a></li>
+            <li class="breadcrumb-item"><a href="{{ path('admin.tools.index') }}">{{ 'Tools'|trans }}</a></li>
+            <li class="breadcrumb-item"><a href="{{ path('catalogassistant.index') }}">{{ 'Catalog assistant'|trans({}, domain) }}</a></li>
+            <li class="breadcrumb-item text-break">{{ model.name }}</li>
+            <li class="breadcrumb-item active" aria-current="page">{{ 'Review'|trans({}, domain) }}</li>
+        </ol>
+    </nav>
+{% endblock %}
+
+{% block content %}
+    {% import _self as screen %}
+    <style>
+        .catalog-assistant-review-table { table-layout: fixed; }
+        .catalog-assistant-review-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; cursor: pointer; }
+        .catalog-assistant-review-excerpt::marker { content: none; }
+    </style>
+    {% set badges = {imported: 'secondary', to_review: 'warning', validated: 'success', online: 'primary'} %}
+    <div class="container-fluid" data-testid="catalog-assistant-review-page"{% if can_publish %} data-controller="bo-bulk-select" data-bo-bulk-select-param-value="product_ids[]"{% endif %}>
+        <h1 class="h3 mb-3 text-break">{{ 'Review of the sheets of %name%'|trans({'%name%': model.name}, domain) }}</h1>
+
+        {% if current is null %}
+            <div class="card" data-testid="catalog-assistant-review-empty">
+                <div class="card-body text-center py-5">
+                    <p class="mb-3">{{ 'No sheet waits for a review: import a deposit of this supplier first.'|trans({}, domain) }}</p>
+                    <a href="{{ path('catalogassistant.index') }}">{{ 'Back to the supplier models'|trans({}, domain) }}</a>
+                </div>
+            </div>
+        {% else %}
+            <ul class="nav nav-tabs mb-3" data-testid="catalog-assistant-review-tabs">
+                {% for tab in tabs %}
+                    <li class="nav-item">
+                        <a class="nav-link{{ tab.templateId == current.templateId ? ' active' : '' }}" href="{{ path('catalogassistant.review', {id: model.id, template: tab.templateId, status: status}) }}"
+                           data-testid="catalog-assistant-review-tab" data-template-id="{{ tab.templateId }}"{{ tab.templateId == current.templateId ? ' aria-current="page"' : '' }}>
+                            <span class="text-break">{{ tab.templateId == 0 ? 'No template'|trans({}, domain) : (tab.title|default('#' ~ tab.templateId)) }}</span>
+                            <span class="badge text-bg-secondary" data-testid="catalog-assistant-review-tab-count">{{ tab.count }}</span>
+                            {% if tab.toReview > 0 %}<span class="badge text-bg-warning" data-testid="catalog-assistant-review-tab-to-review" title="{{ 'To review'|trans({}, domain) }}">{{ tab.toReview }}</span>{% endif %}
+                        </a>
+                    </li>
+                {% endfor %}
+            </ul>
+
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+                <ul class="nav nav-pills" data-testid="catalog-assistant-review-status-filter">
+                    <li class="nav-item"><a class="nav-link py-1{{ status is null ? ' active' : '' }}" href="{{ path('catalogassistant.review', {id: model.id, template: current.templateId}) }}" data-testid="catalog-assistant-review-status-all">{{ 'All'|trans({}, domain) }}</a></li>
+                    {% for each in statuses %}
+                        <li class="nav-item"><a class="nav-link py-1{{ status == each.value ? ' active' : '' }}" href="{{ path('catalogassistant.review', {id: model.id, template: current.templateId, status: each.value}) }}" data-testid="catalog-assistant-review-status-{{ each.value }}">{{ ('sheet.status.' ~ each.value)|trans({}, domain) }}</a></li>
+                    {% endfor %}
+                </ul>
+                <span class="text-muted small ms-auto" data-testid="catalog-assistant-review-total">{{ '%count% sheets'|trans({'%count%': page.total}, domain) }}</span>
+            </div>
+
+            {% if can_publish %}
+                <div class="card mb-3" data-testid="catalog-assistant-review-actions">
+                    <div class="card-body d-flex flex-wrap align-items-center gap-2 py-2">
+                        <div data-bo-bulk-select-target="toolbar" hidden data-testid="catalog-assistant-review-selection">
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <span class="badge text-bg-primary"><span data-bo-bulk-select-target="count">0</span> {{ 'selected'|trans({}, domain) }}</span>
+                                <form method="post" action="{{ path('catalogassistant.review.validate', {id: model.id}) }}" data-bo-bulk-select-target="form" data-testid="catalog-assistant-review-validate-form">
+                                    <input type="hidden" name="_token" value="{{ assignToken() }}">
+                                    {{ include('CatalogAssistant/review/_position.html.twig') }}
+                                    <button type="submit" class="btn btn-sm btn-success" data-testid="catalog-assistant-review-validate">
+                                        <i class="bi bi-check2" aria-hidden="true"></i> {{ 'Validate the selected sheets'|trans({}, domain) }}
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-sm btn-outline-success" data-bs-toggle="modal" data-bs-target="#catalog-assistant-review-validate-all-dialog" data-testid="catalog-assistant-review-validate-all">
+                            <i class="bi bi-check-all" aria-hidden="true"></i> {{ 'Validate all'|trans({}, domain) }}
+                        </button>
+                        <button type="button" class="btn btn-sm btn-primary ms-auto" data-bs-toggle="modal" data-bs-target="#catalog-assistant-review-publish-tab-dialog" data-testid="catalog-assistant-review-publish-tab">
+                            <i class="bi bi-cloud-upload" aria-hidden="true"></i> {{ 'Put this tab online'|trans({}, domain) }}
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#catalog-assistant-review-publish-all-dialog" data-testid="catalog-assistant-review-publish-all">
+                            <i class="bi bi-cloud-upload" aria-hidden="true"></i> {{ 'Put everything online'|trans({}, domain) }}
+                        </button>
+                    </div>
+                </div>
+            {% endif %}
+
+            {% if page.rows is empty %}
+                <div class="alert alert-info" data-testid="catalog-assistant-review-no-rows">{{ 'No sheet in this view.'|trans({}, domain) }}</div>
+            {% else %}
+                <div class="card">
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-0 bo-table-wrap catalog-assistant-review-table" data-testid="catalog-assistant-review-table">
+                            <thead>
+                                <tr>
+                                    {% if can_publish %}
+                                        <th scope="col" style="width: 2.5rem"><input class="form-check-input" type="checkbox" data-bo-bulk-select-target="all" data-action="change->bo-bulk-select#toggleAll" aria-label="{{ 'Select all the sheets of the page'|trans({}, domain) }}" data-testid="catalog-assistant-review-select-all"></th>
+                                    {% endif %}
+                                    <th scope="col" style="width: 6.5rem">{{ 'Reference'|trans({}, domain) }}</th>
+                                    <th scope="col">{{ 'Sheet'|trans({}, domain) }}</th>
+                                    <th scope="col" style="width: 8rem">{{ 'Category'|trans({}, domain) }}</th>
+                                    <th scope="col" style="width: 6rem">{{ 'Brand'|trans({}, domain) }}</th>
+                                    <th scope="col" style="width: 11rem">{{ 'Features'|trans({}, domain) }}</th>
+                                    <th scope="col" class="text-end" style="width: 7.5rem">{{ 'Variants'|trans({}, domain) }}</th>
+                                    <th scope="col" style="width: 7rem">{{ 'State'|trans({}, domain) }}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for row in page.rows %}
+                                    <tr{{ row.status.value == 'to_review' ? ' class="table-warning"' : '' }} data-testid="catalog-assistant-review-row" data-product-id="{{ row.productId }}" data-status="{{ row.status.value }}">
+                                        {% if can_publish %}
+                                            <td>
+                                                {% if row.status.value in ['imported', 'to_review'] %}
+                                                    <input class="form-check-input" type="checkbox" value="{{ row.productId }}" data-bo-bulk-select-target="row" data-action="change->bo-bulk-select#onRow" aria-label="{{ 'Select the sheet %reference%'|trans({'%reference%': row.reference}, domain) }}" data-testid="catalog-assistant-review-select">
+                                                {% endif %}
+                                            </td>
+                                        {% endif %}
+                                        <td class="text-break" data-testid="catalog-assistant-review-reference">{{ row.reference }}</td>
+                                        <td>
+                                            <div class="fw-semibold text-break" data-testid="catalog-assistant-review-title">{{ row.title }}</div>
+                                            {% if row.excerpt != '' %}
+                                                <details class="small" data-testid="catalog-assistant-review-text">
+                                                    <summary class="text-muted text-break catalog-assistant-review-excerpt" data-testid="catalog-assistant-review-excerpt">{{ row.excerpt }}</summary>
+                                                    <div class="mt-1 text-break" style="white-space: pre-line" data-testid="catalog-assistant-review-description">{{ row.description }}</div>
+                                                </details>
+                                            {% endif %}
+                                            {% if row.reasons %}
+                                                <ul class="list-unstyled small mb-0 mt-1" data-testid="catalog-assistant-review-reasons">
+                                                    {% for field, reason in row.reasons %}
+                                                        <li class="text-warning-emphasis" data-testid="catalog-assistant-review-reason"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i> <strong class="text-break">{{ screen.field_label(field, domain) }}</strong> : <span class="text-break">{{ reason|trans({}, domain) }}</span></li>
+                                                    {% endfor %}
+                                                </ul>
+                                            {% endif %}
+                                            {% if can_publish %}
+                                                <details class="small mt-1" data-testid="catalog-assistant-review-correct-{{ row.productId }}">
+                                                    <summary class="text-primary">{{ 'Correct'|trans({}, domain) }}</summary>
+                                                    <div class="d-flex flex-column gap-2 mt-2">
+                                                        {% set correct_url = path('catalogassistant.review.correct', {id: model.id, productId: row.productId}) %}
+                                                        <form method="post" action="{{ correct_url }}" class="d-flex gap-1" data-testid="catalog-assistant-review-correct-category-{{ row.productId }}">
+                                                            <input type="hidden" name="_token" value="{{ assignToken() }}"><input type="hidden" name="field" value="category">
+                                                            {{ include('CatalogAssistant/review/_position.html.twig') }}
+                                                            <input class="form-control form-control-sm" type="text" inputmode="numeric" name="value" list="catalog-assistant-review-categories" value="{{ row.categoryId }}" placeholder="{{ 'Category'|trans({}, domain) }}" aria-label="{{ 'Category'|trans({}, domain) }}" required>
+                                                            <button type="submit" class="btn btn-sm btn-outline-secondary">{{ 'Save'|trans({}, domain) }}</button>
+                                                        </form>
+                                                        <form method="post" action="{{ correct_url }}" class="d-flex gap-1" data-testid="catalog-assistant-review-correct-brand-{{ row.productId }}">
+                                                            <input type="hidden" name="_token" value="{{ assignToken() }}"><input type="hidden" name="field" value="brand">
+                                                            {{ include('CatalogAssistant/review/_position.html.twig') }}
+                                                            <input class="form-control form-control-sm" type="text" inputmode="numeric" name="value" list="catalog-assistant-review-brands" value="{{ row.brandId }}" placeholder="{{ 'Brand'|trans({}, domain) }}" aria-label="{{ 'Brand (empty to remove it)'|trans({}, domain) }}">
+                                                            <button type="submit" class="btn btn-sm btn-outline-secondary">{{ 'Save'|trans({}, domain) }}</button>
+                                                        </form>
+                                                        <form method="post" action="{{ correct_url }}" data-testid="catalog-assistant-review-correct-template-{{ row.productId }}">
+                                                            <input type="hidden" name="_token" value="{{ assignToken() }}"><input type="hidden" name="field" value="template">
+                                                            {{ include('CatalogAssistant/review/_position.html.twig') }}
+                                                            <div class="d-flex gap-1">
+                                                                <input class="form-control form-control-sm" type="text" inputmode="numeric" name="value" list="catalog-assistant-review-templates" value="{{ row.templateId ?: '' }}" placeholder="{{ 'Template'|trans({}, domain) }}" aria-label="{{ 'Template (empty to remove it)'|trans({}, domain) }}">
+                                                                <button type="submit" class="btn btn-sm btn-outline-secondary">{{ 'Save'|trans({}, domain) }}</button>
+                                                            </div>
+                                                            <span class="text-muted">{{ 'Changing the template removes the feature values and the variants the new template does not hold'|trans({}, domain) }}</span>
+                                                        </form>
+                                                        {% for feature in row.features %}
+                                                            {% if feature.multiple %}
+                                                                <div class="d-flex gap-1 align-items-center" data-testid="catalog-assistant-review-correct-feature-{{ row.productId }}-{{ feature.featureId }}" data-multiple="1">
+                                                                    <input class="form-control form-control-sm" type="text" value="{{ feature.value }}" aria-label="{{ feature.title }}" disabled>
+                                                                    <span class="text-muted text-nowrap">{{ 'Several values: to correct in the product sheet'|trans({}, domain) }}</span>
+                                                                </div>
+                                                            {% else %}
+                                                                <form method="post" action="{{ correct_url }}" class="d-flex gap-1" data-testid="catalog-assistant-review-correct-feature-{{ row.productId }}-{{ feature.featureId }}">
+                                                                    <input type="hidden" name="_token" value="{{ assignToken() }}"><input type="hidden" name="field" value="feature"><input type="hidden" name="feature_id" value="{{ feature.featureId }}">
+                                                                    {{ include('CatalogAssistant/review/_position.html.twig') }}
+                                                                    <input class="form-control form-control-sm" type="text" name="value" value="{{ feature.value }}" aria-label="{{ feature.title }}" placeholder="{{ feature.title }}">
+                                                                    <button type="submit" class="btn btn-sm btn-outline-secondary">{{ 'Save'|trans({}, domain) }}</button>
+                                                                </form>
+                                                            {% endif %}
+                                                        {% endfor %}
+                                                        {% if row.features %}<span class="text-muted">{{ 'An empty value removes the feature from the product.'|trans({}, domain) }}</span>{% endif %}
+                                                    </div>
+                                                </details>
+                                            {% endif %}
+                                        </td>
+                                        <td class="text-break" data-testid="catalog-assistant-review-category">{{ row.categoryTitle }}</td>
+                                        <td class="text-break" data-testid="catalog-assistant-review-brand">{{ row.brandTitle }}</td>
+                                        <td data-testid="catalog-assistant-review-features">
+                                            {% for feature in row.features %}
+                                                <span class="badge text-bg-light border text-wrap text-break" data-testid="catalog-assistant-review-feature">{{ feature.title }} : {{ feature.value }}</span>
+                                            {% endfor %}
+                                        </td>
+                                        <td class="text-end" data-testid="catalog-assistant-review-variants">{{ row.variantCount }}</td>
+                                        <td>
+                                            <span class="badge text-bg-{{ badges[row.status.value] }}" data-testid="catalog-assistant-review-status">{{ ('sheet.status.' ~ row.status.value)|trans({}, domain) }}</span>
+                                            {% if row.visible %}<span class="badge text-bg-info" data-testid="catalog-assistant-review-visible">{{ 'visible'|trans({}, domain) }}</span>{% endif %}
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                {{ component('BoPagination', {
+                    route: 'catalogassistant.review',
+                    currentPage: page.page,
+                    lastPage: page.lastPage,
+                    routeParams: {id: model.id, template: current.templateId, status: status},
+                    ariaLabel: 'Pages of the review'|trans({}, domain),
+                    testid: 'catalog-assistant-review-pagination',
+                }) }}
+            {% endif %}
+
+            {% if can_publish %}
+                {% if categories is not null %}
+                    <datalist id="catalog-assistant-review-categories">{% for choice in categories %}<option value="{{ choice.id }}">{{ choice.title }}</option>{% endfor %}</datalist>
+                {% else %}
+                    <p class="text-muted small" data-testid="catalog-assistant-review-categories-too-many">{{ 'The shop holds more than %count% categories: type the identifier of the category to correct it.'|trans({'%count%': maximum_categories}, domain) }}</p>
+                {% endif %}
+                <datalist id="catalog-assistant-review-brands">{% for choice in brands %}<option value="{{ choice.id }}">{{ choice.title }}</option>{% endfor %}</datalist>
+                <datalist id="catalog-assistant-review-templates">{% for choice in templates %}<option value="{{ choice.id }}">{{ choice.title }}</option>{% endfor %}</datalist>
+
+                {% component 'BoConfirmDialog' with {
+                    id: 'catalog-assistant-review-validate-all-dialog',
+                    title: 'Validate all the sheets of this tab?'|trans({}, domain),
+                    formAction: path('catalogassistant.review.validate_all', {id: model.id}),
+                    confirmLabel: 'Validate all'|trans({}, domain),
+                    cancelLabel: 'Cancel'|trans({}, domain),
+                    variant: 'success',
+                    testid: 'catalog-assistant-review-validate-all-dialog',
+                } %}
+                    {% block body %}
+                        <p>{{ 'Every imported sheet of this tab is validated. The sheets to review stay to review: tick them one by one to validate them.'|trans({}, domain) }}</p>
+                        <input type="hidden" name="template" value="{{ current.templateId }}">
+                        {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+                        {{ include('CatalogAssistant/review/_position.html.twig') }}
+                    {% endblock %}
+                {% endcomponent %}
+
+                {% component 'BoConfirmDialog' with {
+                    id: 'catalog-assistant-review-publish-tab-dialog',
+                    title: 'Put this tab online?'|trans({}, domain),
+                    formAction: path('catalogassistant.review.publish', {id: model.id}),
+                    confirmLabel: 'Put online'|trans({}, domain),
+                    cancelLabel: 'Cancel'|trans({}, domain),
+                    variant: 'primary',
+                    confirmIcon: 'bi-cloud-upload',
+                    testid: 'catalog-assistant-review-publish-tab-dialog',
+                } %}
+                    {% block body %}
+                        <p class="mb-0">{{ 'The validated sheets of this tab become visible in the shop. The sheets that are not validated stay offline.'|trans({}, domain) }}</p>
+                        <input type="hidden" name="template" value="{{ current.templateId }}">
+                        <input type="hidden" name="confirm" value="1">
+                        {{ include('CatalogAssistant/review/_position.html.twig') }}
+                    {% endblock %}
+                {% endcomponent %}
+
+                {% component 'BoConfirmDialog' with {
+                    id: 'catalog-assistant-review-publish-all-dialog',
+                    title: 'Put everything online?'|trans({}, domain),
+                    formAction: path('catalogassistant.review.publish', {id: model.id}),
+                    confirmLabel: 'Put online'|trans({}, domain),
+                    cancelLabel: 'Cancel'|trans({}, domain),
+                    variant: 'primary',
+                    confirmIcon: 'bi-cloud-upload',
+                    testid: 'catalog-assistant-review-publish-all-dialog',
+                } %}
+                    {% block body %}
+                        <p class="mb-0">{{ 'The validated sheets of every tab become visible in the shop. The sheets that are not validated stay offline.'|trans({}, domain) }}</p>
+                        <input type="hidden" name="template" value="all">
+                        <input type="hidden" name="confirm" value="1">
+                        {{ include('CatalogAssistant/review/_position.html.twig') }}
+                    {% endblock %}
+                {% endcomponent %}
+            {% endif %}
+        {% endif %}
+    </div>
+{% endblock %}
