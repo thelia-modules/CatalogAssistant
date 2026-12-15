@@ -4,7 +4,7 @@ Fiches produits depuis les fichiers d'un fournisseur. Le module range ces fichie
 
 Il s'appuie sur CsvImporter 2.1 ou plus : lecture des classeurs xlsx, déclinaisons, règles de transformation, événements d'écriture. Cette version est une alpha.
 
-## Ce que cette version livre, et ce qui reste à venir
+## Ce que cette version livre
 
 Livré :
 
@@ -16,9 +16,11 @@ Livré :
 - l'événement `ProductSheetWrittenEvent`, pour un module de projet ;
 - l'analyse d'un fichier inconnu par l'IA, qui propose un modèle fournisseur, et les questions posées au marchand quand elle n'est pas sûre ;
 - la rédaction des textes des fiches et leur traduction dans les langues cochées, en tâche de fond, avec estimation du coût, pause et reprise ;
-- le référentiel de caractéristiques : choix des caractéristiques utiles, rapprochement avec celles de la boutique, noms et valeurs traduits.
+- le référentiel de caractéristiques : choix des caractéristiques utiles, rapprochement avec celles de la boutique, noms et valeurs traduits ;
+- les écrans du back-office, du dépôt des fichiers à la mise en ligne des fiches (section « Back-office ») : dépôt, analyse, questions, référentiel, simulation, import, rédaction, relecture par gabarit, corrections en place, mise en ligne, suppression d'un modèle ;
+- le droit `admin.catalogassistant.publish`, la purge des dépôts et l'événement `SheetsPublishedEvent`.
 
-Reste à venir : les écrans du back-office. Aujourd'hui, le module se pilote par ses services PHP, décrits plus bas : analyse, réponses aux questions, lancement de la rédaction, validation du référentiel.
+Les écrans s'appuient sur les services PHP décrits plus bas, qui restent utilisables seuls.
 
 ## Prérequis
 
@@ -26,7 +28,7 @@ Reste à venir : les écrans du back-office. Aujourd'hui, le module se pilote pa
 - CsvImporter 2.1.0 ou plus, actif.
 - Un module déposé après l'installation de la boutique n'a pas ses tables après `module:activate` : lancer `php bin/console module:schema:apply CatalogAssistant`, puis vider le cache.
 - Pour les fonctions d'IA (analyse, rédaction, traduction, caractéristiques) : la couche IA de Thelia activée, une connexion à un fournisseur, et un modèle affecté à chaque gamme utilisée. La fusion, l'import et les corrections manuelles n'en ont pas besoin.
-- Pour la rédaction : un worker qui consomme la file `async_heavy` de Messenger, comme pour un import.
+- Pour l'analyse d'un dépôt, la préparation du référentiel de caractéristiques et la rédaction : un worker qui consomme la file `async_heavy` de Messenger, comme pour un import (`php bin/console messenger:consume async_heavy`). Sans lui, ces tâches restent en attente ; l'écran le dit après une minute.
 
 ### Les cinq usages d'IA
 
@@ -43,6 +45,86 @@ Chaque appel passe par la passerelle IA du cœur, sous un de ces usages. Dans le
 Quand la passerelle refuse l'appel (usage inactif ou sans modèle, modèle sans sortie structurée, budget épuisé, trop de requêtes, fournisseur injoignable, garde-fou, juridiction refusée, réponse inutilisable deux fois de suite), le module lève `Ai\AiCallFailed` avec un message clair pour le marchand, un `reason` et un `retryLater`. Rien n'est écrit pour une analyse ou un référentiel. Une rédaction se met en pause quand un nouvel essai peut aboutir (budget, requêtes, fournisseur), et s'arrête avec le motif sinon ; ce qui est déjà écrit reste écrit.
 
 Ce sont des usages d'administration. Un budget mensuel d'usage à 0 (ou vide) veut dire que l'usage n'a pas de limite propre : seul le plafond mensuel global des réglages IA s'applique, s'il est posé. Pour bloquer un usage, il faut le désactiver, pas mettre son budget à 0.
+
+## Back-office
+
+### Où le trouver
+
+L'assistant est dans le menu Outils du back-office, et sur la page Outils (carte « Assistant catalogue »), à l'adresse `/admin/catalog-assistant`. L'entrée n'apparaît que pour un profil qui a le droit de lecture du module.
+
+### Le parcours
+
+1. Dépôt : le marchand choisit un fournisseur connu, ou nomme un nouveau fournisseur, et envoie ses fichiers.
+2. Reconnaissance : la page du dépôt dit si les en-têtes et les noms de fichiers correspondent à un modèle, à deux (le marchand choisit) ou à aucun.
+3. Analyse, en tâche de fond : l'IA lit le dépôt (voir « Analyse d'un fichier inconnu et questions »).
+4. Questions : le marchand répond, accepte en bloc ce qui dépasse le seuil de certitude, puis termine la série. Pour un nouveau fournisseur, le modèle n'est enregistré, et le dépôt rattaché à lui, qu'à ce moment.
+5. Référentiel de caractéristiques : préparation en tâche de fond, relecture, application.
+6. Simulation dans CsvImporter, sans rien écrire.
+7. Import réel, lancé depuis l'assistant.
+8. Rédaction des textes et traductions, en tâche de fond.
+9. Relecture des fiches par gabarit, validation, corrections.
+10. Mise en ligne.
+
+### Les écrans
+
+- Liste des modèles (page d'accueil de l'assistant) : un modèle par ligne, avec son nombre de fiches, celles à vérifier, la date de son dernier dépôt, et la suppression. Le bouton « Nouveau dépôt » mène au dépôt.
+- Dépôt : formulaire d'envoi, puis page du dépôt qui porte la reconnaissance, l'état de l'analyse (reprise possible après un échec ou si le worker est mort), le lien vers les questions, la simulation et l'import. La page se rafraîchit seule, une durée bornée, tant qu'une tâche tourne. Elle ne lance rien en s'ouvrant.
+- Questions : un tableau colonne, champ proposé, trois exemples du fichier, puis les questions ouvertes (20 au plus par série). Le marchand répond une par une, accepte en bloc, ou termine la série en acceptant ce qui reste.
+- Référentiel de caractéristiques : les caractéristiques du fournisseur, ce que l'IA propose (garder, écarter, caractéristique de la boutique, noms et valeurs traduits), à corriger avant d'appliquer. Choisir le dépôt à lire lance la préparation en tâche de fond. Pas de table de correspondance à envoyer depuis l'écran.
+- Rédaction : langues à traduire, estimation du coût (marquée estimée sans historique), case de confirmation, progression du dernier lancement, reprise d'un lancement en pause, échoué ou périmé.
+- Relecture : un onglet par gabarit (plus « sans gabarit »), un filtre de statut, 50 fiches par page. Chaque fiche montre son extrait, sa description complète dans un dépliant, sa catégorie, sa marque, ses caractéristiques, le nombre de déclinaisons, et les champs à vérifier avec leur motif.
+- Mise en ligne : par gabarit ou pour tous, avec confirmation.
+
+Les écrans ne font aucun appel à l'IA en s'ouvrant. Les écritures sont des formulaires POST avec jeton de sécurité, et chaque action est inscrite au journal d'administration.
+
+### Droits
+
+Le droit du module (Profils, ligne CatalogAssistant) se règle en trois niveaux :
+
+- lecture : voir toutes les pages ;
+- création : déposer, lancer l'analyse, répondre aux questions et terminer la série, préparer, corriger et appliquer le référentiel, simuler ;
+- modification : importer pour de bon, lancer et reprendre la rédaction, supprimer un modèle.
+
+La ressource `admin.catalogassistant.publish`, à donner à part dans Profils en modification, commande valider, tout valider, corriger une fiche et mettre en ligne. Le droit de modification du module ne la remplace pas : un profil qui a tous les droits du module sans cette ressource voit la relecture, sans pouvoir agir. Elle est créée à l'activation du module (et à sa mise à jour), sans accès pour les profils existants ; seul le super-administrateur l'a d'emblée.
+
+L'aperçu de la simulation et le rapport de l'import s'ouvrent dans CsvImporter (page du job) : ils demandent en plus le droit de lecture de CsvImporter.
+
+### Le dépôt
+
+- De 1 à 8 fichiers, extensions `csv`, `txt`, `tsv` ou `xlsx`. 128 Mo au plus par fichier, 512 Mo par dépôt, 200 colonnes au plus par feuille. Pour un nouveau fournisseur, un nom de 1 à 100 caractères, unique parmi les modèles.
+- Chaque fichier est lu à l'envoi, avec ses en-têtes. Un fichier illisible, vide, ou trop large est refusé, et rien n'est gardé. Pour un classeur, les feuilles que l'import lira sont toutes ouvertes à l'envoi : celles que le modèle nomme pour un fournisseur connu, toutes (50 au plus) pour un nouveau fournisseur.
+- Les fichiers sont rangés dans `var/catalog-assistant/deposits/<identifiant>/` (hors docroot), dossier en 0700, fichiers en 0600 sous un nom aléatoire. Le nom d'origine est gardé en base, pour reconnaître le dépôt et pour les messages.
+- Purge : un dépôt plus vieux que le réglage `deposit_retention_days` du module est supprimé, fichiers compris. Le délai se règle sur la page d'accueil de l'assistant (droit de modification du module), de 0 à 3650 jours. Le défaut est de 7 jours ; `0` garde tout ; une valeur absente, non numérique, négative ou de plus de quatre chiffres vaut le défaut. La commande `php bin/console catalog-assistant:purge-deposits` la lance à la main. Le planning de la boutique la lance chaque jour à 03:45 : la variable d'environnement `CATALOG_ASSISTANT_SCHEDULE_PURGE` donne une autre expression cron, vide elle retire la tâche. Un worker doit consommer `scheduler_thelia`.
+- La purge épargne un dépôt sur lequel quelque chose travaille : analyse ou préparation du référentiel en attente ou en cours avec un worker vivant, import en attente ou en cours, import qui vient de prendre le dépôt. Il part à une purge suivante.
+
+### L'import réel
+
+Le bouton d'import est dans la page du dépôt, avec une case de confirmation. Il refuse tant que :
+
+- le dépôt n'a pas de simulation, ou qu'elle n'est pas terminée ;
+- la simulation date de plus de 24 heures ;
+- les fichiers ou le modèle ont changé depuis la simulation (empreinte des fichiers et du modèle) ;
+- un import de ce dépôt est déjà en attente, en cours ou terminé (seul un import échoué se relance).
+
+Simulation et import refont la fusion des fichiers du dépôt : le fichier de travail n'est jamais gardé. Cette fusion se fait dans la requête, sans limite de temps et sans s'arrêter si le marchand ferme la page (voir les limites).
+
+### Relecture et mise en ligne
+
+- Les fiches importées sont `imported` ; celles que l'assistant ne peut pas garantir sont `to_review`, avec le champ et le motif. Les onglets par gabarit comptent les fiches `imported`, `to_review` et `validated`.
+- Valider : cocher des fiches, ou « tout valider » sur l'onglet et le filtre courants. « Tout valider » ne prend que les fiches `imported` : celles à vérifier restent à vérifier tant qu'elles ne sont pas cochées une à une.
+- Mettre en ligne : par gabarit ou pour tous. Seules les fiches `validated` passent en ligne. Le produit devient visible, jamais masqué : un produit déjà visible est compté à part, et sa fiche passe `online` quand même. La mise en ligne se fait par tranches de 200 fiches, chacune en une transaction, et purge le cache partagé des produits rendus visibles. Une ligne du journal d'administration dit combien de fiches sont passées en ligne.
+- Événement `CatalogAssistant\Event\SheetsPublishedEvent` (`productIds`, `supplierModelId`) : il part après chaque tranche validée en base, avec les seuls produits devenus visibles. Un module d'indexation, de flux ou de plan de site s'y abonne, car la visibilité est posée par une mise à jour directe, sans passer par l'événement de bascule du cœur.
+- Corrections en place : catégorie, marque, gabarit, valeur d'une caractéristique, fiche par fiche. Elles passent par les services du cœur. Le motif du champ corrigé disparaît de la fiche. Elles sont protégées au réimport, comme toute retouche manuelle (voir « Corrections manuelles respectées »).
+- Changer le gabarit d'un produit supprime, côté cœur, ses valeurs de caractéristiques que le nouveau gabarit n'a pas, et ses déclinaisons qui portent un attribut que le nouveau gabarit n'a pas. Quand l'impact n'est pas nul, l'écran le chiffre (valeurs et déclinaisons) sur une page de confirmation, sans rien écrire. L'impact est recalculé à la confirmation ; s'il a changé, rien n'est écrit.
+- Une caractéristique qui porte plusieurs valeurs sur un produit ne se corrige pas en place : le champ est désactivé, la correction se fait sur la fiche du produit. Pour la catégorie, la liste de choix est proposée jusqu'à 2 000 catégories ; au-delà, la saisie se fait par identifiant.
+
+### Supprimer un modèle
+
+La suppression est dans la liste des modèles, avec confirmation. Elle part avec le modèle : ses séries de questions, ses marques « à vérifier », ses exécutions de rédaction et leurs coûts, ses fiches de rédaction, ses propositions de référentiel, et le profil CsvImporter qui lui était lié. Les jobs CsvImporter passés avec ce profil restent, sans profil.
+
+Restent : les produits, l'état des fiches (la fiche garde son état, sans modèle), les empreintes des corrections manuelles, les jobs CsvImporter, et les dépôts (sans modèle, jusqu'à leur purge) avec leurs analyses. Le profil supprimé, un import lancé depuis CsvImporter ne protège plus les corrections manuelles : c'est la raison de sa suppression avec le modèle.
+
+La suppression est refusée tant que quelque chose travaille pour le modèle : une analyse, une préparation du référentiel ou une rédaction en attente ou en cours avec un worker vivant, un import d'un de ses dépôts, ou un job CsvImporter de son profil, en attente ou en cours. Une exécution marquée « en cours » dont le worker ne bat plus depuis 25 minutes ne bloque pas.
 
 ## Modèle fournisseur
 
@@ -242,8 +324,8 @@ Ce qui est mémorisé : la proposition (table `catalog_assistant_feature_referen
 
 Après chaque ligne écrite, le module garde l'empreinte (SHA-256) de chaque valeur gardée qu'il vient d'écrire, par produit, champ, langue, et nom pour une caractéristique. Avant qu'un import suivant écrase l'un de ces champs, la valeur en base est comparée à son empreinte : si elle diffère, quelqu'un l'a corrigée depuis, et le champ est laissé tel quel. Le rapport porte alors l'avertissement que le champ a été conservé, avec le motif `manually edited`.
 
-- Champs gardés : titre, description courte, description, les trois champs SEO, caractéristiques et catégorie.
-- Suivent toujours le fichier : prix, prix promotionnel, stock, poids, EAN et marque. Le gabarit n'est pas gardé non plus.
+- Champs gardés : titre, description courte, description, les trois champs SEO, caractéristiques, catégorie, marque et gabarit.
+- Suivent toujours le fichier : prix, prix promotionnel, stock, poids et EAN.
 - Un champ que le module n'a jamais écrit n'a pas d'empreinte : l'import peut le remplir. C'est le cas d'une fiche créée à la main, ou d'un champ qui était déjà identique au fichier.
 - Chaque langue et chaque caractéristique ont leur empreinte : corriger une description en français ne protège pas celle en anglais.
 - Les textes rédigés ou traduits par l'assistant gardent aussi leur empreinte, avec l'origine « rédigé par l'assistant ». Un import ne les réécrit pas avec le texte du fichier. Le champ est conservé sans avertissement par ligne : le rapport d'import porte une seule ligne de synthèse par motif (`%count champs ont été conservés : rédigé par l'assistant`). Une correction manuelle, elle, reste signalée ligne par ligne (`manually edited`).
@@ -257,11 +339,11 @@ Après chaque ligne écrite, le module garde l'empreinte (SHA-256) de chaque val
 
 L'état de chaque fiche vit dans la table `catalog_assistant_sheet_state` du module, jamais dans une catégorie de la boutique. Les états prévus sont `imported`, `to_review`, `validated` et `online`, avec la liste des champs à revoir et le modèle d'origine.
 
-Dans cette version :
+Fonctionnement :
 
 - `imported` est posé quand un import d'un modèle crée un produit. Ce produit est mis hors ligne en même temps. Une fiche déjà existante garde sa visibilité et son état ; une fiche déjà en ligne reste en ligne.
 - `to_review` est posé, avec la liste des champs à revoir, par une marque « à vérifier » posée à l'analyse, et par la rédaction quand l'IA n'a pas su donner un texte utilisable pour la fiche. Une fiche `validated` ou `online` garde son état dans les deux cas ; pour la rédaction, le motif reste sur la fiche de l'exécution.
-- `validated` et `online` ne sont posés par aucun traitement ; `Sheet\SheetStateRepository` permet à un module de projet de les poser et de les relire.
+- `validated` est posé par la validation de l'écran de relecture, `online` par la mise en ligne (voir « Relecture et mise en ligne »). `Sheet\SheetStateRepository` permet aussi à un module de projet de les poser et de les relire.
 
 ## Événement pour un module de projet
 
@@ -300,4 +382,10 @@ Le module ne garde jamais un fichier entier en mémoire. Les fichiers du dépôt
 - `dictionaries.units` est gardé avec le modèle mais aucune étape ne l'applique.
 - Mode `translate` : la langue du fichier n'est pas portée par le modèle, l'IA la reconnaît d'elle-même.
 - Un worker de rédaction lent, mais vivant, dont le battement dépasse 25 minutes peut être doublé par une reprise. Seul garde-fou : une fiche déjà à jour est close sans appel. Un worker dépossédé qui était entre son dernier battement et l'écriture des textes d'un lot peut encore écrire ce lot, déjà payé.
-- Aucun écran : l'analyse, les réponses aux questions, la rédaction et le référentiel se pilotent par les services PHP ci-dessus.
+- Marque : une marque posée à la main sur un produit que l'import a créé sans marque n'est pas protégée. L'import n'a rien écrit pour ce champ, donc aucune empreinte n'existe, et un fichier qui porte une marque plus tard l'écrase.
+- Gabarit : il n'est protégé que si le produit n'en avait pas. CsvImporter ne pose le gabarit du fichier que sur un produit sans gabarit ; sur un produit qui en a un autre, il le garde et le dit en avertissement, sans passer par la garde du module.
+- Classeur d'un nouveau fournisseur : il est refusé à l'envoi si une feuille quelconque, même annexe, contient une formule sans valeur calculée. Pour un fournisseur connu, seules les feuilles de son modèle sont lues.
+- Durée de la fusion : la simulation et l'import fusionnent les fichiers dans la requête, sans limite de temps. La durée d'une fusion de très gros dépôt n'est pas mesurée. La page peut expirer côté navigateur ou côté serveur web (délai du proxy) ; la fusion et l'import se poursuivent, et la page du dépôt montre l'état au rechargement.
+- Analyse et préparation du référentiel : un battement est posé avant chaque appel à l'IA. Une tâche qui reste plus de 25 minutes sans appel (un seul appel très long, ou des fichiers très longs à lire entre deux appels) peut être reprise par un autre worker alors que le premier travaille encore. Les écritures du premier sont refusées ; la série de questions déjà créée est retrouvée à la reprise.
+- Un import qui vient de prendre le dépôt, et dont le job n'est pas encore enregistré, ne bloque pas la suppression du modèle : le dépôt perd alors son modèle.
+- Les motifs de refus d'un fichier illisible (`%reason%`) viennent de CsvImporter et restent en anglais dans l'interface française.
