@@ -254,6 +254,18 @@ final class FeatureReferenceEndToEndTest extends IntegrationTestCase
         self::assertSame($values + 1, FeatureAvQuery::create()->count(), 'the import creates no value: it reuses the ones of the reference');
     }
 
+    public function testTheFilesOfADepositStoredUnderRandomNamesAreFoundByTheNamesTheMerchantDropped(): void
+    {
+        $color = $this->shopColor();
+        $service = $this->service(new ScriptedGateway($this->colorAnswers($color->getId(), true)));
+        $price = $this->writeFile('3b1e5f.csv', "Référence;Désignation;Famille;Prix achat HT\nCA-100;Casque zz;Casques zz;40,00\n");
+        $features = $this->writeFile('a07d92.csv', "Référence;Caractéristique;Valeur\nCA-100;Color;Black\nCA-100;Color;Matte\nCA-200;Color;White\n");
+
+        $stored = $service->prepare($this->savedModel(), [$price, $features], [$this->other], null, [$price => 'tarif_may.csv', $features => 'carac_may.csv']);
+
+        self::assertSame($color->getId(), $stored->proposal->entries['Color']['featureId']);
+    }
+
     public function testASecondDepositWithTheSameFeaturesAndValuesCostsNoCallAndImportsTheSame(): void
     {
         $color = $this->shopColor();

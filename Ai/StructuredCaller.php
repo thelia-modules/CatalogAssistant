@@ -30,14 +30,15 @@ use Thelia\Domain\Ai\Exception\AiUsageViolationException;
 use Thelia\Domain\Ai\Exception\InactiveAiUsageException;
 
 /**
- * Calls the AI for a structured answer and asks once more when the answer is missing, cut or refused by the caller.
+ * Calls the AI for a structured answer and asks once more when the answer is missing, cut or refused by the caller. A job
+ * that armed the observer is told before each try.
  */
 final readonly class StructuredCaller
 {
     private const MAXIMUM_ERRORS = 10;
     private const MAXIMUM_ERROR_LENGTH = 300;
 
-    public function __construct(private AiGatewayInterface $gateway)
+    public function __construct(private AiGatewayInterface $gateway, private CallObserver $observer = new CallObserver())
     {
     }
 
@@ -54,6 +55,7 @@ final readonly class StructuredCaller
 
         try {
             for ($attempt = 1; $attempt <= 2; ++$attempt) {
+                $this->observer->beforeAttempt();
                 $response = $this->complete($this->requestFor($call, $messages));
                 $cost = bcadd($cost, $response->cost, 6);
                 $logIds[] = $response->logId;

@@ -1,0 +1,132 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * This file is part of the Thelia package.
+ * http://www.thelia.net
+ *
+ * (c) OpenStudio <info@thelia.net>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace CatalogAssistant\Analysis\Run;
+
+use CatalogAssistant\Ai\AiCallFailed;
+use CatalogAssistant\Ai\CallObserver;
+use CatalogAssistant\Analysis\AnalysisOutcome;
+use CatalogAssistant\Analysis\DepositAnalyzer;
+use CatalogAssistant\Analysis\OutcomeStatus;
+use CatalogAssistant\Deposit\Deposit;
+use CatalogAssistant\Deposit\DepositRepository;
+use CatalogAssistant\Model\AnalysisRun;
+use CsvImporter\Reader\UnreadableFileException;
+
+/**
+ * Analyses the files of the deposit of a run: a deposit of a known supplier gets its new values matched, an unknown one
+ * gets a model proposed with its questions. A deposit that was recognised as a known supplier is put under its model
+ * when one model fits, and left alone when two fit (the outcome then says so). A refusal of the AI stops the run with
+ * the reason, and says whether trying later can change it. The worker takes the run with a beat and beats again before
+ * each try of each call of the AI, so that an analysis of several calls, each as long as the provider takes, is never
+ * taken for lost while it works.
+ */
+final readonly class AnalysisRunner
+{
+    public const UNEXPECTED_ERROR = 'The analysis stopped on an unexpected error. Try again, and tell the person who looks after the shop if it lasts.';
+    public const UNREADABLE_FILE = 'A file of the deposit cannot be read. Check that it is a CSV file or an xlsx workbook, and deposit it again.';
+    public const MISSING_DEPOSIT = 'This deposit does not exist.';
+    public const MISSING_MODEL = 'This supplier model does not exist.';
+
+    public function __construct(
+        private AnalysisRunRepository $runs,
+        private DepositRepository $deposits,
+        private DepositAnalyzer $analyzer,
+        private AnalysisOutcomeSerializer $serializer,
+        private CallObserver $observer,
+    ) {
+    }
+
+    public function run(int $runId): void
+    {
+        $run = $this->runs->claim($runId);
+
+        if (null === $run) {
+            return;
+        }
+
+        try {
+            $this->process($run);
+        } catch (AnalysisRunLost) {
+            return;
+        } catch (AiCallFailed $failure) {
+            $this->fail($run, $failure->getMessage(), $failure->retryLater);
+        } catch (UnreadableFileException) {
+            $this->fail($run, self::UNREADABLE_FILE, false);
+        } catch (\Throwable $exception) {
+            $this->fail($run, self::UNEXPECTED_ERROR, false);
+
+            throw $exception;
+        }
+    }
+
+    private function process(AnalysisRun $run): void
+    {
+        $deposit = $this->deposits->find($run->getDepositId());
+
+        if (null === $deposit) {
+            $this->runs->fail($run, self::MISSING_DEPOSIT, [], false);
+
+            return;
+        }
+
+        if (null === $deposit->supplierModelId && null === $deposit->modelName) {
+            $this->runs->fail($run, self::MISSING_MODEL, [], false);
+
+            return;
+        }
+
+        $this->observer->arm(fn () => $this->runs->beat($run));
+
+        try {
+            $outcome = $this->analyse($deposit, $run->getLocale());
+        } finally {
+            $this->observer->disarm();
+        }
+
+        $this->runs->finish($run, $this->serializer->serialize($outcome), $this->recognisedModelOf($deposit, $outcome));
+    }
+
+    private function analyse(Deposit $deposit, string $locale): AnalysisOutcome
+    {
+        if (null !== $deposit->supplierModelId) {
+            return $this->analyzer->resolveNewValues($deposit->supplierModelId, $deposit->inputs(), $locale);
+        }
+
+        return $this->analyzer->analyse((string) $deposit->modelName, $deposit->inputs(), $locale);
+    }
+
+    /**
+     * The model a deposit of a new name was recognised as: one model only, an ambiguous outcome attaches nothing.
+     */
+    public function recognisedModelOf(Deposit $deposit, AnalysisOutcome $outcome): ?int
+    {
+        if (null !== $deposit->supplierModelId || OutcomeStatus::Recognized !== $outcome->status) {
+            return null;
+        }
+
+        return $outcome->model?->id;
+    }
+
+    /**
+     * A worker that lost its run has no status to write: the run is the new worker's.
+     */
+    private function fail(AnalysisRun $run, string $message, bool $retryLater): void
+    {
+        try {
+            $this->runs->fail($run, $message, [], $retryLater);
+        } catch (AnalysisRunLost) {
+        }
+    }
+}

@@ -39,11 +39,12 @@ final readonly class FeatureInventoryReader
     }
 
     /**
-     * @param list<string> $paths the files of the deposit
+     * @param list<string>          $paths the files of the deposit
+     * @param array<string, string> $names the name a file is known by, by path: the name patterns of the model are matched against it, and a file not listed is matched by its own path
      *
      * @throws InvalidSupplierModel
      */
-    public function read(SupplierModelDefinition $model, array $paths): FeatureInventory
+    public function read(SupplierModelDefinition $model, array $paths, array $names = []): FeatureInventory
     {
         $columns = \is_array($model->profile['columns'] ?? null) ? $model->profile['columns'] : [];
         $notFeatures = [];
@@ -71,10 +72,10 @@ final readonly class FeatureInventoryReader
 
         try {
             foreach ($model->files as $definition) {
-                foreach ($this->pathsOf($definition, $paths) as $path) {
+                foreach ($this->pathsOf($definition, $paths, $names) as $path) {
                     $source = $this->opener->open($path, $definition->sheet, $model->decimalSeparator);
                     $headers = $source->headers();
-                    $this->assertHeaders($definition, $headers, $path);
+                    $this->assertHeaders($definition, $headers, $names[$path] ?? basename($path));
 
                     if (FileLayout::Long === $definition->layout) {
                         $batch ??= $this->table->newBatch();
@@ -124,19 +125,20 @@ final readonly class FeatureInventoryReader
     }
 
     /**
-     * @param list<string> $paths
+     * @param list<string>          $paths
+     * @param array<string, string> $names
      *
      * @return list<string>
      */
-    private function pathsOf(FileDefinition $definition, array $paths): array
+    private function pathsOf(FileDefinition $definition, array $paths, array $names): array
     {
-        return array_values(array_filter($paths, static fn (string $path): bool => null === $definition->pattern || SupplierRecognizer::matches($definition->pattern, $path)));
+        return array_values(array_filter($paths, static fn (string $path): bool => null === $definition->pattern || SupplierRecognizer::matches($definition->pattern, $names[$path] ?? $path)));
     }
 
     /**
      * @param list<string> $headers
      */
-    private function assertHeaders(FileDefinition $definition, array $headers, string $path): void
+    private function assertHeaders(FileDefinition $definition, array $headers, string $label): void
     {
         $needed = [$definition->key];
 
@@ -146,7 +148,7 @@ final readonly class FeatureInventoryReader
 
         foreach ($needed as $column) {
             if (!\in_array($column, $headers, true)) {
-                throw new InvalidSupplierModel(\sprintf('The file "%s" has no column "%s"', basename($path), $column));
+                throw new InvalidSupplierModel(\sprintf('The file "%s" has no column "%s"', $label, $column));
             }
         }
     }

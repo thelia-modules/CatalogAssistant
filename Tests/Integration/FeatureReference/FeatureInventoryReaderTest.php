@@ -153,4 +153,30 @@ final class FeatureInventoryReaderTest extends IntegrationTestCase
 
         $this->reader()->read(self::model(), [$this->writeFile('carac_a.csv', "Référence;Valeur\nA1;Black\n")]);
     }
+
+    public function testAFileOfADepositIsMatchedByTheNameItIsKnownByAndNotByItsStoredPath(): void
+    {
+        $price = $this->writeFile('3b1e5f.csv', "Référence;Désignation;Famille;Prix achat HT\nA1;Helmet;Helmets;40,00\n");
+        $features = $this->longFile('a07d92.csv', [['A1', 'Color', 'Black'], ['A2', 'Color', 'White']]);
+        $names = [$price => 'tarif_may.csv', $features => 'carac_may.csv'];
+
+        $inventory = $this->reader()->read(self::model(), [$price, $features], $names);
+
+        self::assertSame(['Color'], array_keys($inventory->features));
+        self::assertSame(2, $inventory->features['Color']->articles);
+        self::assertSame([], $this->reader()->read(self::model(), [$price, $features])->features, 'without the names the stored paths match no pattern');
+    }
+
+    public function testTheErrorOfAFileOfADepositNamesTheFileTheMerchantDropped(): void
+    {
+        $features = $this->writeFile('a07d92.csv', "Référence;Valeur\nA1;Black\n");
+
+        try {
+            $this->reader()->read(self::model(), [$features], [$features => 'carac_may.csv']);
+            self::fail('A long file without its name column must be refused');
+        } catch (\CatalogAssistant\Supplier\InvalidSupplierModel $refused) {
+            self::assertStringContainsString('carac_may.csv', $refused->getMessage());
+            self::assertStringNotContainsString('a07d92', $refused->getMessage());
+        }
+    }
 }
