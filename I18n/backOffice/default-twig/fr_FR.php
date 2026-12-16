@@ -384,5 +384,7 @@ return [
     'Several files give the same column. The merge keeps one of them for each column, so check these before importing:' => 'Plusieurs fichiers donnent la même colonne. La fusion n\'en garde qu\'un par colonne : vérifiez ces colonnes avant d\'importer :',
     'Column "%column%": the file "%kept%" keeps it, %cells% value(s) of "%files%" are left out.' => 'Colonne « %column% » : le fichier « %kept% » la garde, %cells% valeur(s) de « %files% » sont écartées.',
     'Column "%column%": the file "%kept%" keeps it, %cells% value(s) of "%files%" are in the column "%feature%".' => 'Colonne « %column% » : le fichier « %kept% » la garde, %cells% valeur(s) de « %files% » sont dans la colonne « %feature% ».',
+    'Some references come back in the same file. The values of the first line of a reference are kept, a later line only fills a cell the first line left empty: check these lines before importing.' => 'Certaines références reviennent dans le même fichier. Les valeurs de la première ligne d\'une référence sont gardées, une ligne suivante ne remplit qu\'une cellule laissée vide par la première : vérifiez ces lignes avant d\'importer.',
+    'File "%file%": %rows% line(s) repeat a reference read higher in the file (for example: %references%).' => 'Fichier « %file% » : %rows% ligne(s) répète(nt) une référence déjà lue plus haut dans le fichier (par exemple : %references%).',
     'The files of this deposit are being read. Try again in a few minutes.' => 'Les fichiers de ce dépôt sont en cours de lecture. Réessayez dans quelques minutes.',
 ];

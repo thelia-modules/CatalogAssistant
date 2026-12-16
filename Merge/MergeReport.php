@@ -38,6 +38,9 @@ final class MergeReport
     /** @var array<string, ColumnCollision> by column name and file that keeps it */
     private array $collisions = [];
 
+    /** @var list<RepeatedReferences> */
+    private array $repeatedReferences = [];
+
     public function addColumn(string $column): void
     {
         if (!\in_array($column, $this->columns, true)) {
@@ -96,6 +99,26 @@ final class MergeReport
             self::withFile($known->featureFiles ?? [], $file),
             ($known->featureCells ?? 0) + $cells,
         );
+    }
+
+    /**
+     * @param list<string> $examples
+     */
+    public function addRepeatedReferences(string $file, int $rows, array $examples): void
+    {
+        if ($rows < 1) {
+            return;
+        }
+
+        $this->repeatedReferences[] = new RepeatedReferences($file, $rows, \array_slice($examples, 0, RepeatedReferences::MAX_EXAMPLES));
+    }
+
+    /**
+     * @return list<RepeatedReferences> in the order of the files
+     */
+    public function repeatedReferences(): array
+    {
+        return $this->repeatedReferences;
     }
 
     /**

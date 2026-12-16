@@ -72,6 +72,7 @@ final readonly class DepositPresenter
             'simulation' => $simulation,
             'import_job' => $import,
             'merge_collisions' => null === $model ? [] : array_map(static fn ($collision): array => $collision->toArray(), $this->collisions->recall($model, $deposit->paths())),
+            'merge_repeated_references' => null === $model ? [] : array_map(static fn ($references): array => $references->toArray(), $this->collisions->recallRepeatedReferences($model, $deposit->paths())),
             'import_open' => null === $import || 'failed' === $import['status'],
             'refresh_seconds' => self::REFRESH_SECONDS,
             'refresh_round' => $moving && $round < self::MAX_REFRESH_ROUNDS ? $round + 1 : null,

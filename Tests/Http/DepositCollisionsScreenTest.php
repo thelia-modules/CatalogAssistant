@@ -94,4 +94,35 @@ final class DepositCollisionsScreenTest extends DepositScreenTestCase
 
         self::assertCount(0, $this->get('/admin/catalog-assistant/deposit/'.$id)->filter('[data-testid="catalog-assistant-deposit-collisions"]'));
     }
+
+    public function testTheSimulationPageNamesTheFileWhoseRepeatedReferencesAreLeftOut(): void
+    {
+        $this->loginAs($this->factory->admin());
+        $model = $this->savedModel();
+        $tariff = self::TARIFF."CA-100-S;CASQUE JET ABS;CASQUES JET;Acme;45,00;9;1250;;S;Jet helmet;Noir\nCA-100-S;CASQUE JET ABS;CASQUES JET;Acme;46,00;9;1250;;S;Jet helmet;Noir\n";
+        $id = $this->depositFiles(['acme_tarif_2026.csv' => $tariff, 'acme_caracteristiques_2026.csv' => self::FEATURES_WITHOUT_COLLISION], (string) $model->id);
+
+        self::assertCount(0, $this->get('/admin/catalog-assistant/deposit/'.$id)->filter('[data-testid="catalog-assistant-deposit-repeated-references"]'), 'nothing is merged yet');
+
+        $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $this->token()]);
+        $page = $this->get('/admin/catalog-assistant/deposit/'.$id);
+
+        self::assertCount(1, $page->filter('[data-testid="catalog-assistant-deposit-repeated-references"]'));
+        $lines = $page->filter('[data-testid="catalog-assistant-deposit-repeated-reference"]');
+        self::assertCount(1, $lines);
+        self::assertSame('acme_tarif_2026.csv', $lines->attr('data-file'));
+        self::assertStringContainsString('2 line(s)', $lines->text());
+        self::assertStringContainsString('CA-100-S', $lines->text());
+        self::assertCount(0, $page->filter('[data-testid="catalog-assistant-deposit-collisions"]'));
+    }
+
+    public function testNoRepeatedReferenceWarningWhenEveryReferenceIsReadOnce(): void
+    {
+        $this->loginAs($this->factory->admin());
+        $model = $this->savedModel();
+        $id = $this->depositFiles(['acme_tarif_2026.csv' => self::TARIFF, 'acme_caracteristiques_2026.csv' => self::FEATURES_WITHOUT_COLLISION], (string) $model->id);
+        $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $this->token()]);
+
+        self::assertCount(0, $this->get('/admin/catalog-assistant/deposit/'.$id)->filter('[data-testid="catalog-assistant-deposit-repeated-references"]'));
+    }
 }

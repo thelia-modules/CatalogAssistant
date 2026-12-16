@@ -27,7 +27,7 @@ use CsvImporter\Reader\SourceRow;
  * the others in the order of the model, the files of one definition in the order they are given). The cell of an
  * article is the one of the first file that has a value for it, whatever the file: a file in wide layout writes its cells
  * only where the cell is still empty, so an article the first file does not know takes the value of the next file, and
- * an article repeated in one file keeps its first line. A name of a file in long layout that is the name of such a
+ * an article repeated in one file keeps its first line, and the lines left out are counted in the report, by file. A name of a file in long layout that is the name of such a
  * column is written in a column of its own, `<name> (feature)`. A cell left out because another value was kept, and a
  * value written under another column, are counted in the report, with the file that kept the cell and the file that lost.
  */
@@ -147,6 +147,9 @@ final readonly class DepositMerger
 
         $keep = null === $definition->keep ? null : array_flip($definition->keep);
         $slice = [];
+        $seen = [];
+        $repeated = 0;
+        $repeatedExamples = [];
 
         foreach ($reader->rows() as $row) {
             ++$report->rowsRead;
@@ -173,6 +176,18 @@ final readonly class DepositMerger
             }
 
             ++$report->rowsKept;
+
+            if (!$long) {
+                if (isset($seen[$key])) {
+                    ++$repeated;
+
+                    if (\count($repeatedExamples) < RepeatedReferences::MAX_EXAMPLES && !\in_array($key, $repeatedExamples, true)) {
+                        $repeatedExamples[] = $key;
+                    }
+                } else {
+                    $seen[$key] = true;
+                }
+            }
 
             if ($long) {
                 $name = $row->cells[(string) $definition->nameColumn] ?? '';
@@ -215,6 +230,9 @@ final readonly class DepositMerger
         }
 
         $this->flush($batch, $slice, $long, $shared, $index, $labels, $ignored, $report);
+
+        unset($seen);
+        $report->addRepeatedReferences($source->label(), $repeated, $repeatedExamples);
 
         foreach ($ignored as $cell => $cells) {
             [$column, $keptBy] = explode("\0", (string) $cell, 2);

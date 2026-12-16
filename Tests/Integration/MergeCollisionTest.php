@@ -17,7 +17,9 @@ namespace CatalogAssistant\Tests\Integration;
 use CatalogAssistant\Deposit\DepositFolders;
 use CatalogAssistant\Merge\CollisionStore;
 use CatalogAssistant\Merge\DepositMerger;
+use CatalogAssistant\Merge\MergeReport;
 use CatalogAssistant\Merge\ReaderFactoryWorkSourceOpener;
+use CatalogAssistant\Merge\RepeatedReferences;
 use CatalogAssistant\Merge\WorkFileBuilder;
 use CatalogAssistant\Merge\WorkFileStore;
 use CatalogAssistant\Merge\WorkTable;
@@ -448,5 +450,108 @@ final class MergeCollisionTest extends IntegrationTestCase
         $groups = array_count_values(array_column($this->rowsOf($built->path), 'GROUP'));
         self::assertSame(['main' => WorkTable::INSERT_CHUNK * 2 + 7, 'other' => 1], $groups);
         self::assertSame(WorkTable::INSERT_CHUNK * 2 + 7, $built->report->collisions()[0]->ignoredCells);
+    }
+
+    /**
+     * @return list<array{string, int, list<string>}>
+     */
+    private function repeated(MergeReport $report): array
+    {
+        return array_map(static fn (RepeatedReferences $references): array => [$references->file, $references->rows, $references->examples], $report->repeatedReferences());
+    }
+
+    public function testTheLinesLeftOutForARepeatedReferenceAreCountedByFileWithExamples(): void
+    {
+        $tariff = $this->writeFile('tarif.csv', "REF;PRIX\nA1;10\nB1;20\nA1;11\nA1;12\nC1;5\nB1;21\n");
+
+        $built = $this->builder()->build($this->model($this->wide('tariff', 'tarif.csv')), [$tariff]);
+
+        self::assertSame([['REF' => 'A1', 'PRIX' => '10'], ['REF' => 'B1', 'PRIX' => '20'], ['REF' => 'C1', 'PRIX' => '5']], $this->rowsOf($built->path));
+        self::assertSame([['tarif.csv', 3, ['A1', 'B1']]], $this->repeated($built->report));
+    }
+
+    public function testAFileWithoutRepeatedReferenceReportsNothing(): void
+    {
+        $tariff = $this->writeFile('tarif.csv', "REF;PRIX\nA1;10\nB1;20\n");
+
+        self::assertSame([], $this->builder()->build($this->model($this->wide('tariff', 'tarif.csv')), [$tariff])->report->repeatedReferences());
+    }
+
+    public function testTwoFilesGivingTheSameReferenceAreTheJoinNotARepetition(): void
+    {
+        $tariff = $this->writeFile('tarif.csv', "REF;PRIX\nA1;10\nB1;20\n");
+        $book = $this->writeFile('book.csv', "REF;TEXT\nA1;x\nB1;y\n");
+
+        self::assertSame([], $this->builder()->build($this->model($this->wide('tariff', 'tarif.csv'), $this->wide('book', 'book.csv')), [$tariff, $book])->report->repeatedReferences());
+    }
+
+    public function testAFileInLongLayoutNeverCountsItsRepeatedReferences(): void
+    {
+        $tariff = $this->writeFile('tarif.csv', "REF;PRIX\nA1;10\n");
+        $features = $this->writeFile('features.csv', "REF;NAME;VALUE\nA1;Color;Black\nA1;Size;M\nA1;Weight;2\n");
+
+        self::assertSame([], $this->builder()->build($this->model($this->wide('tariff', 'tarif.csv'), $this->long('features', 'features.csv')), [$tariff, $features])->report->repeatedReferences());
+    }
+
+    public function testALineTheFilterRefusesIsNotCountedAndDoesNotHideTheNextLineOfItsReference(): void
+    {
+        $tariff = $this->writeFile('tarif.csv', "REF;PRIX;STATE\nA1;10;old\nA1;11;new\nA1;12;new\nB1;5;old\n");
+        $model = $this->model($this->wide('tariff', 'tarif.csv'));
+
+        $built = $this->builder()->build($model, [$tariff], ['tariff' => static fn (array $cells): bool => 'new' === $cells['STATE']]);
+
+        self::assertSame('11', array_column($this->rowsOf($built->path), 'PRIX', 'REF')['A1']);
+        self::assertSame([['tarif.csv', 1, ['A1']]], $this->repeated($built->report));
+    }
+
+    public function testTheCountHoldsAcrossSlicesOfTheInsertAndKeepsFiveExamplesInTheOrderOfTheFile(): void
+    {
+        $lines = ['REF;PRIX'];
+        $total = WorkTable::INSERT_CHUNK + 20;
+
+        for ($line = 0; $line < $total; ++$line) {
+            $lines[] = 'R'.$line.';1';
+        }
+
+        for ($line = $total - 1; $line >= 0; --$line) {
+            $lines[] = 'R'.$line.';2';
+        }
+
+        $tariff = $this->writeFile('big.csv', implode("\n", $lines)."\n");
+
+        $built = $this->builder()->build($this->model($this->wide('tariff', 'big.csv')), [$tariff]);
+
+        self::assertSame([['big.csv', $total, ['R'.($total - 1), 'R'.($total - 2), 'R'.($total - 3), 'R'.($total - 4), 'R'.($total - 5)]]], $this->repeated($built->report));
+        self::assertSame(['1'], array_values(array_unique(array_column($this->rowsOf($built->path), 'PRIX'))));
+    }
+
+    public function testEachFileOfTheDepositHasItsOwnCount(): void
+    {
+        $first = $this->writeFile('tarif_1.csv', "REF;PRIX\nA1;10\nA1;11\n");
+        $second = $this->writeFile('tarif_2.csv', "REF;PRIX\nB1;10\nB1;11\nB1;12\nC1;1\n");
+
+        $built = $this->builder()->build($this->model($this->wide('tariff', 'tarif_*.csv')), [$first, $second]);
+
+        self::assertSame([['tarif_1.csv', 1, ['A1']], ['tarif_2.csv', 2, ['B1']]], $this->repeated($built->report));
+    }
+
+    public function testTheRepeatedReferencesAreRememberedWithoutAnyColumnCollision(): void
+    {
+        $folder = $this->storeFolder();
+        $tariff = $this->moved($this->writeFile('tarif.csv', "REF;PRIX\nA1;10\nA1;11\n"), $folder);
+        $model = $this->model($this->wide('tariff', 'tarif.csv'));
+        $store = $this->collisionStore();
+
+        $store->remember($model, [$tariff], $this->builder()->build($model, [$tariff])->report);
+
+        $remembered = $store->recallRepeatedReferences($model, [$tariff]);
+        self::assertSame([['tarif.csv', 1, ['A1']]], array_map(static fn (RepeatedReferences $references): array => [$references->file, $references->rows, $references->examples], $remembered));
+        self::assertSame([], $store->recall($model, [$tariff]));
+        self::assertSame([], $store->recallRepeatedReferences($this->model($this->wide('tariff', 'tarif.csv'), $this->wide('book', 'book.csv')), [$tariff]), 'another model');
+
+        file_put_contents($tariff, "REF;PRIX\nA1;10\n");
+        $store->remember($model, [$tariff], $this->builder()->build($model, [$tariff])->report);
+        self::assertSame([], $store->recallRepeatedReferences($model, [$tariff]));
+        self::assertFileDoesNotExist($folder.'/'.CollisionStore::FILE);
     }
 }

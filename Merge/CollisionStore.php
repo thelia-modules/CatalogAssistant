@@ -18,7 +18,7 @@ use CatalogAssistant\Deposit\DepositFolders;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
 
 /**
- * Keeps the column collisions of the last merge of the files of a deposit by a model, in the folder of the deposit in
+ * Keeps the column collisions and the repeated references of the last merge of the files of a deposit by a model, in the folder of the deposit in
  * the store (so that they go with the deposit when it is removed; a file kept anywhere else is never written next to),
  * so that a screen can show them without merging again. What is
  * kept is read back only for the same files, as they are now, and the same model: otherwise it describes another merge
@@ -57,8 +57,9 @@ final readonly class CollisionStore
         }
 
         $collisions = $report->collisions();
+        $repeated = $report->repeatedReferences();
 
-        if ([] === $collisions) {
+        if ([] === $collisions && [] === $repeated) {
             if (is_file($file)) {
                 @unlink($file);
             }
@@ -69,6 +70,7 @@ final readonly class CollisionStore
         $content = json_encode([
             'signature' => $this->signature($model, $paths),
             'collisions' => array_map(static fn (ColumnCollision $collision): array => $collision->toArray(), $collisions),
+            'repeatedReferences' => array_map(static fn (RepeatedReferences $references): array => $references->toArray(), $repeated),
         ], \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES);
 
         $temporary = $file.'.'.bin2hex(random_bytes(4)).'.tmp';
@@ -87,18 +89,41 @@ final readonly class CollisionStore
      */
     public function recall(SupplierModelDefinition $model, array $paths): array
     {
+        return array_values(array_map(
+            static fn (array $collision): ColumnCollision => ColumnCollision::fromArray($collision),
+            $this->entries($model, $paths, 'collisions'),
+        ));
+    }
+
+    /**
+     * @param list<string> $paths
+     *
+     * @return list<RepeatedReferences> same rule as `recall()`
+     */
+    public function recallRepeatedReferences(SupplierModelDefinition $model, array $paths): array
+    {
+        return array_values(array_map(
+            static fn (array $references): RepeatedReferences => RepeatedReferences::fromArray($references),
+            $this->entries($model, $paths, 'repeatedReferences'),
+        ));
+    }
+
+    /**
+     * @param list<string> $paths
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function entries(SupplierModelDefinition $model, array $paths, string $key): array
+    {
         $file = $this->fileOf($paths);
         $content = null !== $file && is_file($file) ? @file_get_contents($file) : false;
         $data = false === $content ? null : json_decode($content, true);
 
-        if (!\is_array($data) || ($data['signature'] ?? null) !== $this->signature($model, $paths) || !\is_array($data['collisions'] ?? null)) {
+        if (!\is_array($data) || ($data['signature'] ?? null) !== $this->signature($model, $paths)) {
             return [];
         }
 
-        return array_values(array_map(
-            static fn (array $collision): ColumnCollision => ColumnCollision::fromArray($collision),
-            array_filter($data['collisions'], \is_array(...)),
-        ));
+        return \is_array($data[$key] ?? null) ? array_values(array_filter($data[$key], \is_array(...))) : [];
     }
 
     /**

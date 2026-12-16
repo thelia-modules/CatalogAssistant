@@ -16,3 +16,15 @@
         </ul>
     </div>
 {% endif %}
+{% if merge_repeated_references %}
+    <div class="alert alert-warning" data-testid="catalog-assistant-deposit-repeated-references">
+        <p class="mb-2">{{ 'Some references come back in the same file. The values of the first line of a reference are kept, a later line only fills a cell the first line left empty: check these lines before importing.'|trans({}, domain) }}</p>
+        <ul class="mb-0">
+            {% for repeated in merge_repeated_references %}
+                <li data-testid="catalog-assistant-deposit-repeated-reference" data-file="{{ repeated.file }}">
+                    {{ 'File "%file%": %rows% line(s) repeat a reference read higher in the file (for example: %references%).'|trans({'%file%': repeated.file, '%rows%': repeated.rows, '%references%': repeated.examples|join(', ')}, domain) }}
+                </li>
+            {% endfor %}
+        </ul>
+    </div>
+{% endif %}
