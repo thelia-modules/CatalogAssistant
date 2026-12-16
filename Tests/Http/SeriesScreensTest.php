@@ -23,8 +23,13 @@ use CatalogAssistant\Model\DepositQuery;
 use CatalogAssistant\Model\SupplierModelQuery;
 use CatalogAssistant\Supplier\SupplierModelRepository;
 use CatalogAssistant\Tests\Ai\ScriptedGateway;
+use Propel\Runtime\ActiveQuery\Criteria;
 use Symfony\Component\DomCrawler\Crawler;
+use Symfony\Component\HttpKernel\Event\RequestEvent;
+use Symfony\Component\HttpKernel\KernelEvents;
+use Thelia\Core\HttpFoundation\Session\Session;
 use Thelia\Core\Security\AccessManager;
+use Thelia\Model\LangQuery;
 
 final class SeriesScreensTest extends DepositScreenTestCase
 {
@@ -85,7 +90,8 @@ final class SeriesScreensTest extends DepositScreenTestCase
         self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-accept-all"]'));
         self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-finish"]'));
         self::assertCount(0, $page->filter('[data-testid="catalog-assistant-series-no-question"]'));
-        self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-question"][data-kind="grouping"] [data-testid="catalog-assistant-series-answer"]'));
+        self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-question"][data-state="current"] [data-testid="catalog-assistant-series-choice"][data-proposed="1"]'));
+        self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-question"][data-kind="grouping"]'));
 
         $this->loginAs($this->moduleAdmin([AccessManager::VIEW]));
         $page = $this->get('/admin/catalog-assistant/series/'.$series);
@@ -94,6 +100,141 @@ final class SeriesScreensTest extends DepositScreenTestCase
         self::assertCount(0, $page->filter('[data-testid="catalog-assistant-series-accept-all"]'), 'reading is not answering');
         self::assertCount(0, $page->filter('[data-testid="catalog-assistant-series-finish"]'));
         self::assertCount(0, $page->filter('[data-testid="catalog-assistant-series-answer"]'));
+        self::assertCount(0, $page->filter('[data-testid="catalog-assistant-series-choice"]'), 'no button of answer for a reader');
+        self::assertCount(1, $page->filter('[data-state="current"]'), 'the thread is still read');
+    }
+
+    public function testTheThreadOpensWithTheAssistantThenTheCurrentQuestionThenTheNextOnes(): void
+    {
+        $series = $this->analysedSeries()['series'];
+        $total = AnalysisQuestionQuery::create()->filterBySeriesId($series)->count();
+        $page = $this->get('/admin/catalog-assistant/series/'.$series);
+
+        self::assertGreaterThanOrEqual(3, $total);
+        self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-opening"]'));
+        self::assertStringContainsString((string) $total, $page->filter('[data-testid="catalog-assistant-series-opening-questions"]')->text());
+        self::assertStringContainsString('1 file', $page->filter('[data-testid="catalog-assistant-series-opening-files"]')->text());
+        self::assertCount(1, $page->filter('[data-state="current"]'), 'one question is asked at a time');
+        self::assertCount($total - 1, $page->filter('[data-state="next"]'));
+        self::assertCount(0, $page->filter('[data-testid="catalog-assistant-series-answered"]'), 'nothing is answered yet');
+        self::assertSame('Question 1/'.$total, trim($page->filter('[data-state="current"] [data-testid="catalog-assistant-series-number"]')->text()));
+        self::assertGreaterThanOrEqual(1, $page->filter('[data-state="current"] [data-testid="catalog-assistant-series-choice"]')->count());
+        self::assertCount(1, $page->filter('[data-state="current"] [data-testid="catalog-assistant-series-proposed"]'), 'one answer is marked as the proposed one');
+        self::assertCount(0, $page->filter('[data-state="next"] button'), 'the next questions are only read');
+        self::assertCount(1, $page->filter('[data-state="current"] [data-testid="catalog-assistant-series-certainty"] [role="progressbar"]'));
+        self::assertSame('0', $page->filter('[data-testid="catalog-assistant-series-progress"] [role="progressbar"]')->first()->attr('aria-valuenow'));
+        self::assertStringContainsString('0 answer(s) out of '.$total, $page->filter('[data-testid="catalog-assistant-series-progress-text"]')->text());
+        self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-free"]'), 'the page says no answer calls the AI');
+        self::assertCount(1, $page->filter('#series-current-question[tabindex="-1"]'), 'the focus can be moved to the question');
+        self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-thread"] [aria-live="polite"]'));
+    }
+
+    public function testAButtonAnswersWithTheProposalOfTheQuestionAndTheThreadMovesOn(): void
+    {
+        $series = $this->analysedSeries()['series'];
+        $uri = '/admin/catalog-assistant/series/'.$series;
+        $total = AnalysisQuestionQuery::create()->filterBySeriesId($series)->count();
+        $page = $this->get($uri);
+        $first = (string) $page->filter('[data-state="current"]')->attr('data-question');
+        $second = (string) $page->filter('[data-state="next"]')->first()->attr('data-question');
+        $button = $page->filter('[data-state="current"] [data-testid="catalog-assistant-series-choice"][data-proposed="1"]');
+        $form = $page->filter('[data-state="current"] form[data-testid="catalog-assistant-series-choices-form"]');
+        $before = AnalysisQuestionQuery::create()->findPk((int) $first)->getProposal();
+
+        self::assertSame('proposed', $button->attr('value'));
+        self::assertSame($form->attr('id'), $button->attr('form'), 'the button belongs to the form that holds the token');
+
+        // The form posts the button the way a browser does: the name of the button and its value, nothing else of the answer.
+        $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => $first, 'choice' => 'proposed']);
+        self::assertResponseRedirects($uri.'#series-current-question');
+        $page = $this->client->followRedirect();
+
+        self::assertSame($second, $page->filter('[data-state="current"]')->attr('data-question'), 'the next question is the current one');
+        self::assertCount($total - 2, $page->filter('[data-state="next"]'));
+        self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-answered-question"][data-question="'.$first.'"]'));
+        self::assertNotSame('', trim($page->filter('[data-testid="catalog-assistant-series-given"][data-question="'.$first.'"]')->text()), 'the answer is written in clear');
+        self::assertStringNotContainsString('Other:', $page->filter('[data-testid="catalog-assistant-series-given"]')->text(), 'the proposed answer is not an "other" answer');
+        self::assertStringContainsString('1 answer(s) out of '.$total, $page->filter('[data-testid="catalog-assistant-series-progress-text"]')->text());
+        self::assertSame($before, AnalysisQuestionQuery::create()->findPk((int) $first)->getProposal(), 'the proposal is kept as it was');
+        self::assertSame('answered', AnalysisQuestionQuery::create()->findPk((int) $first)->getStatus());
+    }
+
+    public function testAButtonThePageMadeUpIsRefusedAndTheQuestionStaysOpen(): void
+    {
+        $series = $this->analysedSeries()['series'];
+        $uri = '/admin/catalog-assistant/series/'.$series;
+        $first = (string) $this->get($uri)->filter('[data-state="current"]')->attr('data-question');
+        $before = $this->state($series);
+
+        foreach (['choice-99', 'yes-and-more', '', 'proposed '] as $choice) {
+            $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => $first, 'choice' => $choice]);
+            $page = $this->client->followRedirect();
+            self::assertStringContainsString('This answer cannot be used', $page->filter('[data-testid="bo-flash-error"]')->text(), $choice);
+        }
+
+        self::assertSame($before, $this->state($series), 'nothing was written');
+
+        $this->post($uri.'/answer', ['question' => $first, 'choice' => 'proposed']);
+        $this->client->followRedirect();
+        self::assertStringContainsString('security token', $this->client->getCrawler()->filter('[data-testid="bo-flash-error"]')->text());
+        self::assertSame($before, $this->state($series), 'a button without the token writes nothing');
+    }
+
+    public function testTheOtherAnswerOpensTheFreeFieldOfTheKindOfTheQuestionAndIsToldAsAnOtherAnswer(): void
+    {
+        ['series' => $series] = $this->analysedSeries();
+        $uri = '/admin/catalog-assistant/series/'.$series;
+        (new SeriesRepository())->append($series, [new Proposal(ProposalKind::Family, 'HELMETS', 'Famille', ['%value%' => 'HELMETS', '%category%' => 'Helmets > Jet'], ['category' => 'Helmets > Jet'], ['Helmets', 'Helmets > Full face'], 0.3, 'No category looks like it.', 9, true)]);
+        $family = AnalysisQuestionQuery::create()->filterBySeriesId($series)->filterByKind('family')->findOne();
+
+        // Answer everything before it, so that the family is the current question.
+        foreach (AnalysisQuestionQuery::create()->filterBySeriesId($series)->filterByStatus('open')->filterById($family->getId(), Criteria::NOT_EQUAL)->find() as $other) {
+            $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $other->getId(), 'choice' => 'proposed']);
+        }
+
+        $page = $this->get($uri);
+        $current = $page->filter('[data-state="current"]');
+
+        self::assertSame((string) $family->getId(), $current->attr('data-question'));
+        self::assertCount(1, $current->filter('[data-testid="catalog-assistant-series-creates"]'), 'a creation says so');
+        self::assertSame(['proposed', 'choice-0', 'choice-1'], $current->filter('[data-testid="catalog-assistant-series-choice"]')->each(static fn (Crawler $node): string => (string) $node->attr('data-choice')));
+        self::assertCount(1, $current->filter('details[data-testid="catalog-assistant-series-other"] input[name="answer[category]"]'), 'the free field is a category path');
+        self::assertCount(0, $current->filter('details[data-testid="catalog-assistant-series-other"][open]'), 'closed until it is asked for');
+        self::assertStringContainsString('Why I ask the question', $current->text());
+
+        $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $family->getId(), 'answer' => ['category' => 'Visors > Pivot']]);
+        $page = $this->client->followRedirect();
+
+        self::assertStringContainsString('Other:', $page->filter('[data-testid="catalog-assistant-series-given"][data-question="'.$family->getId().'"]')->text());
+        self::assertStringContainsString('Visors > Pivot', $page->filter('[data-testid="catalog-assistant-series-given"][data-question="'.$family->getId().'"]')->text());
+        self::assertCount(0, $page->filter('[data-state="current"]'), 'nothing is asked any more');
+        self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-no-question"]'));
+    }
+
+    public function testAnotherAnswerOfTheListIsTakenByItsPlaceInTheChoicesOfTheQuestion(): void
+    {
+        ['series' => $series] = $this->analysedSeries();
+        $uri = '/admin/catalog-assistant/series/'.$series;
+        (new SeriesRepository())->append($series, [new Proposal(ProposalKind::Family, 'HELMETS', 'Famille', ['%value%' => 'HELMETS', '%category%' => 'Helmets > Jet'], ['category' => 'Helmets > Jet'], ['Helmets', 'Helmets > Full face'], 0.3, 'No category looks like it.', 9, true)]);
+        $family = AnalysisQuestionQuery::create()->filterBySeriesId($series)->filterByKind('family')->findOne();
+
+        $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $family->getId(), 'choice' => 'choice-1']);
+        $page = $this->client->followRedirect();
+
+        self::assertSame(['category' => 'Helmets > Full face'], json_decode((string) AnalysisQuestionQuery::create()->findPk($family->getId())->getGivenAnswer(), true));
+        self::assertStringContainsString('Helmets > Full face', $page->filter('[data-testid="catalog-assistant-series-given"][data-question="'.$family->getId().'"]')->text());
+        self::assertStringNotContainsString('Other:', $page->filter('[data-testid="catalog-assistant-series-given"][data-question="'.$family->getId().'"]')->text(), 'a listed answer is not an other answer');
+    }
+
+    public function testAClosedSeriesKeepsItsThreadWithoutAnyButton(): void
+    {
+        ['series' => $series] = $this->analysedSeries();
+        $uri = '/admin/catalog-assistant/series/'.$series;
+        $this->post($uri.'/finish', ['_token' => $this->token(), 'accept_unanswered' => '1']);
+        $page = $this->get($uri);
+
+        self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-opening"]'));
+        self::assertCount(0, $page->filter('[data-state="current"], [data-testid="catalog-assistant-series-choice"], [data-testid="catalog-assistant-series-finish"]'));
     }
 
     public function testShowingTheSeriesCallsNoAiAndWritesNothing(): void
@@ -164,6 +305,314 @@ final class SeriesScreensTest extends DepositScreenTestCase
         $this->client->followRedirect();
         self::assertStringContainsString('closed', $this->client->getCrawler()->filter('[data-testid="bo-flash-error"]')->text());
         self::assertSame($models + 1, SupplierModelQuery::create()->count(), 'a closed series saves nothing twice');
+    }
+
+    public function testTheChangeLinkIsOnTheAnswersThatCanBeChangedOnly(): void
+    {
+        ['series' => $series, 'questions' => $questions] = $this->revisableSeries();
+        $uri = '/admin/catalog-assistant/series/'.$series;
+
+        self::assertCount(0, $this->get($uri)->filter('[data-testid="catalog-assistant-series-revise"]'), 'a question not answered has nothing to change');
+
+        foreach ($questions as $id) {
+            $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $id, 'choice' => 'proposed']);
+        }
+
+        $page = $this->get($uri);
+        $link = static fn (int $id): Crawler => $page->filter('[data-testid="catalog-assistant-series-given"][data-question="'.$id.'"] [data-testid="catalog-assistant-series-revise"]');
+
+        foreach (['column', 'family', 'reference'] as $kind) {
+            $id = $questions[$kind];
+
+            self::assertCount(1, $link($id), $kind.' answers can be changed');
+            self::assertSame($uri.'?revise='.$id.'#series-revising-question', $link($id)->attr('href'));
+            self::assertSame('change', trim($link($id)->text()));
+            self::assertStringContainsString('Change the answer to question', (string) $link($id)->attr('aria-label'));
+        }
+
+        foreach (['grouping', 'rule'] as $kind) {
+            self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-given"][data-question="'.$questions[$kind].'"]'), $kind.' is answered');
+            self::assertCount(0, $link($questions[$kind]), $kind.' answers leave a trace in the model: no link');
+        }
+
+        self::assertCount(3, $page->filter('[data-testid="catalog-assistant-series-revise"]'));
+
+        $this->loginAs($this->moduleAdmin([AccessManager::VIEW]));
+        self::assertCount(0, $this->get($uri)->filter('[data-testid="catalog-assistant-series-revise"]'), 'a reader changes nothing');
+
+        $this->loginAs($this->factory->admin());
+        $this->post($uri.'/finish', ['_token' => $this->token(), 'accept_unanswered' => '1']);
+        $page = $this->get($uri);
+
+        self::assertSame('closed', $page->filter('[data-testid="catalog-assistant-series-status"]')->attr('data-status'));
+        self::assertCount(0, $page->filter('[data-testid="catalog-assistant-series-revise"]'), 'a finished series is not changed');
+    }
+
+    public function testTheChangeLinkReopensTheQuestionInTheThreadAndOnlyThatOne(): void
+    {
+        ['series' => $series, 'questions' => $questions] = $this->revisableSeries();
+        $uri = '/admin/catalog-assistant/series/'.$series;
+
+        foreach ([$questions['column'], $questions['grouping']] as $id) {
+            $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $id, 'choice' => 'proposed']);
+        }
+
+        $page = $this->get($uri.'?revise='.$questions['column']);
+        $revising = $page->filter('[data-state="revising"]');
+
+        self::assertCount(1, $revising);
+        self::assertSame((string) $questions['column'], $revising->attr('data-question'));
+        self::assertCount(1, $revising->filter('#series-revising-question[tabindex="-1"]'));
+        self::assertCount(1, $revising->filter('[data-testid="catalog-assistant-series-revising-badge"]'));
+        self::assertSame(['proposed', 'ignore'], $revising->filter('[data-testid="catalog-assistant-series-choice"]')->each(static fn (Crawler $node): string => (string) $node->attr('data-choice')), 'the same buttons as the question had');
+        self::assertCount(1, $revising->filter('[data-testid="catalog-assistant-series-proposed"]'));
+        self::assertCount(1, $revising->filter('details[data-testid="catalog-assistant-series-other"]'), 'and the free field');
+        self::assertStringEndsWith('/series/'.$series.'/revise', (string) $revising->filter('form[data-testid="catalog-assistant-series-choices-form"]')->attr('action'));
+        self::assertStringEndsWith('/series/'.$series.'/revise', (string) $revising->filter('form[data-testid="catalog-assistant-series-answer-form"]')->attr('action'));
+        self::assertSame((string) $questions['column'], $revising->filter('form[data-testid="catalog-assistant-series-choices-form"] input[name="question"]')->attr('value'));
+        self::assertSame($uri.'#series-question-'.$questions['column'], $revising->filter('[data-testid="catalog-assistant-series-revise-cancel"]')->attr('href'));
+        self::assertCount(0, $page->filter('[data-testid="catalog-assistant-series-given"][data-question="'.$questions['column'].'"]'), 'the answer bubble gives its place to the question');
+        self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-given"][data-question="'.$questions['grouping'].'"]'), 'the other answers stay');
+        self::assertCount(1, $page->filter('[data-state="current"]'), 'the question being asked stays the next one');
+        self::assertCount(1, $page->filter('[data-state="current"] [data-testid="catalog-assistant-series-choice"][data-proposed="1"]'));
+        self::assertCount(1, $page->filter('#series-current-question'));
+
+        // Nothing else reopens: a rule or a grouping, a question not answered, a number that is not one, a question of nobody.
+        foreach ([$questions['grouping'], $questions['family'], 'abc', '0', '999999', '-3'] as $other) {
+            self::assertCount(0, $this->get($uri.'?revise='.$other)->filter('[data-state="revising"]'), 'revise='.$other);
+        }
+
+        $this->loginAs($this->moduleAdmin([AccessManager::VIEW]));
+        self::assertCount(0, $this->get($uri.'?revise='.$questions['column'])->filter('[data-state="revising"]'), 'a reader cannot reopen a question');
+        self::assertCount(1, $this->client->getCrawler()->filter('[data-testid="catalog-assistant-series-given"][data-question="'.$questions['column'].'"]'));
+    }
+
+    public function testTheFreeFieldOfAReopenedQuestionHoldsTheAnswerGiven(): void
+    {
+        ['series' => $series, 'questions' => $questions] = $this->revisableSeries();
+        $uri = '/admin/catalog-assistant/series/'.$series;
+
+        $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $questions['family'], 'answer' => ['category' => 'Visors zz > Pivot zz']]);
+        $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $questions['column'], 'answer' => ['field' => 'feature', 'name' => 'Poids net', 'locale' => 'fr_FR']]);
+
+        $family = $this->get($uri.'?revise='.$questions['family'])->filter('[data-state="revising"]');
+        self::assertSame('Visors zz > Pivot zz', $family->filter('input[name="answer[category]"]')->attr('value'), 'the category written is the one offered again');
+
+        $column = $this->get($uri.'?revise='.$questions['column'])->filter('[data-state="revising"]');
+        self::assertSame('feature', $column->filter('select[name="answer[field]"] option[selected]')->attr('value'));
+        self::assertSame('Poids net', $column->filter('input[name="answer[name]"]')->attr('value'));
+        self::assertSame('fr_FR', $column->filter('input[name="answer[locale]"]')->attr('value'));
+    }
+
+    public function testChangingAnAnswerWritesTheNewOneInTheModelAndTheThreadShowsIt(): void
+    {
+        ['series' => $series, 'model' => $model, 'questions' => $questions] = $this->revisableSeries();
+        $uri = '/admin/catalog-assistant/series/'.$series;
+        $id = $questions['column'];
+        $given = '[data-testid="catalog-assistant-series-given"][data-question="'.$id.'"]';
+
+        $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $id, 'choice' => 'proposed']);
+        $afterTheFirst = $this->modelJson($model);
+        $answered = \count($this->get($uri)->filter('[data-testid="catalog-assistant-series-given"]'));
+
+        self::assertSame(['field' => 'price'], (new SupplierModelRepository())->find($model)->profile['columns']['PVC']);
+
+        $this->post($uri.'/revise', ['_token' => $this->token(), 'question' => (string) $id, 'choice' => 'ignore']);
+        self::assertResponseRedirects($uri.'#series-question-'.$id);
+        $page = $this->client->followRedirect();
+
+        self::assertStringContainsString('The answer is changed in the model', $page->filter('[data-testid="bo-flash-success"]')->text());
+        self::assertSame('Column left out', trim($page->filter($given.' [data-testid="catalog-assistant-series-given-text"]')->text()), 'the answer of the thread is the new one');
+        self::assertCount($answered, $page->filter('[data-testid="catalog-assistant-series-given"]'), 'still one answer for the question');
+        self::assertCount(1, $page->filter('#series-question-'.$id));
+        self::assertArrayNotHasKey('PVC', (new SupplierModelRepository())->find($model)->profile['columns'], 'the column no longer goes to the price');
+        self::assertSame(['field' => 'ignore'], json_decode((string) AnalysisQuestionQuery::create()->findPk($id)->getGivenAnswer(), true));
+
+        $this->post($uri.'/revise', ['_token' => $this->token(), 'question' => (string) $id, 'choice' => 'proposed']);
+        $page = $this->client->followRedirect();
+
+        self::assertSame($afterTheFirst, $this->modelJson($model), 'back to the first answer, the model is identical');
+        self::assertStringContainsString('It holds: Price', $page->filter($given)->text());
+
+        // The free field gives the other answers: here a category of its own, told as "Other".
+        $family = $questions['family'];
+        $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $family, 'choice' => 'proposed']);
+        $this->post($uri.'/revise', ['_token' => $this->token(), 'question' => (string) $family, 'answer' => ['category' => 'Visors zz > Pivot zz']]);
+        $page = $this->client->followRedirect();
+        $text = $page->filter('[data-testid="catalog-assistant-series-given"][data-question="'.$family.'"]');
+
+        self::assertSame('1', $text->attr('data-other'));
+        self::assertStringContainsString('Other: Category "Visors zz > Pivot zz"', $text->text());
+        self::assertSame('Visors zz > Pivot zz', (new SupplierModelRepository())->find($model)->dictionaries['families']['JET HELMETS']);
+
+        // A button of the list is taken by its place, as for an answer.
+        $this->post($uri.'/revise', ['_token' => $this->token(), 'question' => (string) $family, 'choice' => 'choice-0']);
+        $page = $this->client->followRedirect();
+
+        self::assertSame('Casques zz', (new SupplierModelRepository())->find($model)->dictionaries['families']['JET HELMETS']);
+        self::assertSame('0', $page->filter('[data-testid="catalog-assistant-series-given"][data-question="'.$family.'"]')->attr('data-other'));
+    }
+
+    public function testAnAnswerThatCannotBeChangedLeavesEverythingAsItWas(): void
+    {
+        ['series' => $series, 'model' => $model, 'questions' => $questions] = $this->revisableSeries();
+        $uri = '/admin/catalog-assistant/series/'.$series;
+        $reopen = $uri.'?revise='.$questions['family'].'#series-revising-question';
+
+        $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $questions['family'], 'choice' => 'proposed']);
+        $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $questions['grouping'], 'choice' => 'yes']);
+        $before = [$this->state($series), $this->modelJson($model)];
+
+        // A grouping accepted stays in the model: refused, and the thread says why.
+        $this->post($uri.'/revise', ['_token' => $this->token(), 'question' => (string) $questions['grouping'], 'choice' => 'no']);
+        self::assertResponseRedirects($uri.'#series-question-'.$questions['grouping']);
+        self::assertStringContainsString('a rule, a grouping or a line left out is already in the model', $this->client->followRedirect()->filter('[data-testid="bo-flash-error"]')->text());
+
+        // A question not answered yet is answered, not changed.
+        $this->post($uri.'/revise', ['_token' => $this->token(), 'question' => (string) $questions['reference'], 'choice' => 'proposed']);
+        self::assertStringContainsString('not answered yet', $this->client->followRedirect()->filter('[data-testid="bo-flash-error"]')->text());
+
+        // An answer the model cannot take brings the question back open, with the reason.
+        $this->post($uri.'/revise', ['_token' => $this->token(), 'question' => (string) $questions['family'], 'answer' => ['category' => 'Promotions']]);
+        self::assertResponseRedirects($reopen);
+        $page = $this->client->followRedirect();
+        self::assertStringContainsString('This answer cannot be used', $page->filter('[data-testid="bo-flash-error"]')->text());
+        self::assertCount(1, $page->filter('[data-state="revising"]'));
+
+        // A button the page made up.
+        foreach (['choice-99', 'yes', 'ignore', ''] as $choice) {
+            $this->post($uri.'/revise', ['_token' => $this->token(), 'question' => (string) $questions['family'], 'choice' => $choice]);
+            self::assertStringContainsString('This answer cannot be used', $this->client->followRedirect()->filter('[data-testid="bo-flash-error"]')->text(), $choice);
+        }
+
+        self::assertSame($before, [$this->state($series), $this->modelJson($model)], 'nothing was written');
+
+        // The question of another series, an unknown series, an unknown question.
+        $other = (new SeriesRepository())->create('Other supplier', 'en_US', null, null, [new Proposal(ProposalKind::Column, 'Other', 'Other', [], ['field' => 'ignore'], [], 0.5, 'Unclear', 1)]);
+        $foreign = (int) AnalysisQuestionQuery::create()->filterBySeriesId($other)->findOne()->getId();
+
+        $this->post($uri.'/revise', ['_token' => $this->token(), 'question' => (string) $foreign, 'choice' => 'proposed']);
+        self::assertResponseStatusCodeSame(404);
+        $this->post('/admin/catalog-assistant/series/999999/revise', ['_token' => $this->token(), 'question' => (string) $questions['family'], 'choice' => 'proposed']);
+        self::assertResponseStatusCodeSame(404);
+        $this->post($uri.'/revise', ['_token' => $this->token(), 'question' => '999999', 'choice' => 'proposed']);
+        self::assertResponseStatusCodeSame(404);
+
+        // Once the series is finished nothing is changed any more.
+        $this->post($uri.'/finish', ['_token' => $this->token(), 'accept_unanswered' => '1']);
+        $finished = [$this->state($series), $this->modelJson($model)];
+        $this->post($uri.'/revise', ['_token' => $this->token(), 'question' => (string) $questions['column'], 'choice' => 'ignore']);
+        self::assertStringContainsString('The series is finished', $this->client->followRedirect()->filter('[data-testid="bo-flash-error"]')->text());
+        self::assertSame($finished, [$this->state($series), $this->modelJson($model)]);
+    }
+
+    public function testChangingAnAnswerIsGuardedLikeAnsweringIs(): void
+    {
+        ['series' => $series, 'model' => $model, 'questions' => $questions] = $this->revisableSeries();
+        $uri = '/admin/catalog-assistant/series/'.$series;
+        $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $questions['column'], 'choice' => 'proposed']);
+
+        $this->assertWriteIsGuarded($uri.'/revise', AccessManager::CREATE, ['question' => (string) $questions['column'], 'choice' => 'ignore'], fn (): array => [$this->state($series), $this->modelJson($model)]);
+    }
+
+    public function testTheStateOfTheSeriesIsNamedAsAStateAndNotAsAnAction(): void
+    {
+        ['series' => $series] = $this->revisableSeries();
+        $uri = '/admin/catalog-assistant/series/'.$series;
+        $status = '[data-testid="catalog-assistant-series-status"]';
+
+        self::assertSame('Open', trim($this->get($uri)->filter($status)->text()));
+
+        $this->post($uri.'/finish', ['_token' => $this->token(), 'accept_unanswered' => '1']);
+        self::assertSame('Finished', trim($this->get($uri)->filter($status)->text()));
+
+        $this->useInterfaceLanguage('fr_FR');
+        $this->loginAs($this->factory->admin(['locale' => 'fr_FR']));
+        self::assertSame('Terminée', trim($this->get($uri)->filter($status)->text()));
+
+        ['series' => $second] = $this->revisableSeries();
+        self::assertSame('Ouverte', trim($this->get('/admin/catalog-assistant/series/'.$second)->filter($status)->text()), 'the French state is not the verb "Ouvrir"');
+    }
+
+    public function testTheSentencesNameTheFieldsOfTheSheetAndNotTheirCodes(): void
+    {
+        ['series' => $series, 'questions' => $questions] = $this->revisableSeries();
+        $uri = '/admin/catalog-assistant/series/'.$series;
+        $this->useInterfaceLanguage('fr_FR');
+        $this->loginAs($this->factory->admin(['locale' => 'fr_FR']));
+
+        $page = $this->get($uri);
+        $current = $page->filter('[data-state="current"]');
+
+        self::assertSame((string) $questions['column'], $current->attr('data-question'));
+        self::assertSame('La colonne « PVC » contient : Prix', trim($current->filter('[data-testid="catalog-assistant-series-label"]')->text()), 'the question');
+        self::assertSame(['Elle contient : Prix', 'Laisser cette colonne de côté'], $current->filter('[data-testid="catalog-assistant-series-choice"]')->each(static fn (Crawler $node): string => preg_replace('/\s+proposé$/u', '', trim(preg_replace('/\s+/u', ' ', $node->text()))) ?? ''), 'the buttons');
+
+        $nextTexts = $page->filter('[data-state="next"] [data-testid="catalog-assistant-series-label"]')->each(static fn (Crawler $node): string => trim($node->text()));
+        self::assertContains('La colonne « Matière » contient : Caractéristique « Material »', $nextTexts, 'a feature is told with its name');
+        self::assertContains('La colonne « Titre » contient : Titre (fr_FR)', $nextTexts, 'a text field is told with its language');
+
+        $options = $current->filter('select[name="answer[field]"] option')->each(static fn (Crawler $node): string => trim($node->text()));
+        self::assertContains('Prix', $options);
+        self::assertContains('Marque', $options);
+        self::assertContains('Caractéristique', $options);
+        self::assertNotContains('price', $options, 'the list of the free answer is in words too');
+        self::assertSame('price', $current->filter('select[name="answer[field]"] option[selected]')->attr('value'), 'the value posted is still the code');
+
+        $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $questions['column'], 'choice' => 'proposed']);
+        $page = $this->client->followRedirect();
+
+        self::assertSame('Elle contient : Prix', trim($page->filter('[data-testid="catalog-assistant-series-given"][data-question="'.$questions['column'].'"] [data-testid="catalog-assistant-series-given-text"]')->text()), 'the answer bubble');
+        self::assertStringNotContainsString('contient : price', $page->filter('[data-testid="catalog-assistant-series-thread"]')->text());
+    }
+
+    /**
+     * A series of the model of a supplier the module knows, with a question of each kind: the proposed answers are those of the AI.
+     *
+     * @return array{series: int, model: int, questions: array<string, int>}
+     */
+    private function revisableSeries(): array
+    {
+        $model = (int) $this->savedModel('Revision supplier '.uniqid())->id;
+        $rule = ['type' => 'filter', 'column' => 'REF', 'notIn' => ['TOTAL'], 'reason' => 'Not an article'];
+        $proposals = [
+            'column' => new Proposal(ProposalKind::Column, 'PVC', 'PVC', ['%column%' => 'PVC', '%target%' => 'price'], ['field' => 'price', 'name' => null, 'locale' => null], [], 0.55, 'The values look like prices with taxes.', 510),
+            'feature' => new Proposal(ProposalKind::Column, 'Matière', 'Matière', ['%column%' => 'Matière', '%target%' => 'feature "Material"'], ['field' => 'feature', 'name' => 'Material', 'locale' => null], [], 0.6, 'The values are materials.', 20),
+            'title' => new Proposal(ProposalKind::Column, 'Titre', 'Titre', ['%column%' => 'Titre', '%target%' => 'title (fr_FR)'], ['field' => 'title', 'name' => null, 'locale' => 'fr_FR'], [], 0.6, 'A title.', 20),
+            'grouping' => new Proposal(ProposalKind::Grouping, 'grouping', null, ['%description%' => 'Model and Color'], ['accept' => true], [], 0.7, 'The same model for each size.', 9, false, ['grouping' => ['parentColumn' => 'REF'], 'rule' => $rule]),
+            'rule' => new Proposal(ProposalKind::Rule, '0', 'REF', ['%column%' => 'REF', '%description%' => 'filter'], ['accept' => true], [], 0.7, 'A rule.', 9, false, ['rule' => $rule]),
+            'family' => new Proposal(ProposalKind::Family, 'JET HELMETS', 'Famille', ['%value%' => 'JET HELMETS', '%category%' => 'Casques zz > Jet zz'], ['category' => 'Casques zz > Jet zz'], ['Casques zz', 'Casques zz > Intégral zz'], 0.5, 'No category looks like it.', 9, true),
+            'reference' => new Proposal(ProposalKind::Reference, 'HJ-1', null, ['%value%' => 'HJ-1', '%category%' => 'Casques zz > Jet zz'], ['category' => 'Casques zz > Jet zz'], [], 0.5, 'A reference.', 3, false),
+        ];
+        $series = (new SeriesRepository())->create('Revision series', 'en_US', $model, null, array_values($proposals));
+        $questions = [];
+
+        foreach (AnalysisQuestionQuery::create()->filterBySeriesId($series)->find() as $row) {
+            $key = array_search($row->getKind(), ['column' => 'column', 'grouping' => 'grouping', 'rule' => 'rule', 'family' => 'family', 'reference' => 'reference'], true);
+            $questions[(string) $key] ??= $row->getId();
+        }
+
+        return ['series' => $series, 'model' => $model, 'questions' => $questions];
+    }
+
+    private function modelJson(int $model): string
+    {
+        return json_encode((new SupplierModelRepository())->find($model)->toArray(), \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE);
+    }
+
+    /**
+     * The language of the admin is read from the session before the test can set the admin: set it once the session is up.
+     */
+    private function useInterfaceLanguage(string $locale): void
+    {
+        $this->getService('event_dispatcher')->addListener(KernelEvents::REQUEST, static function (RequestEvent $event) use ($locale): void {
+            $session = $event->getRequest()->hasSession(true) ? $event->getRequest()->getSession() : null;
+            $lang = LangQuery::create()->findOneByLocale($locale);
+
+            if ($session instanceof Session && null !== $lang) {
+                $session->setAdminLang($lang);
+            }
+        }, 199);
     }
 
     /**

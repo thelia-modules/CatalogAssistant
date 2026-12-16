@@ -59,6 +59,16 @@ enum ProposalKind: string
     }
 
     /**
+     * True when an answer already given can be given again: it only sets an entry of the profile or of a dictionary, so a
+     * new answer replaces the old one without leaving a trace. A rule, a grouping or a line left out, once accepted, adds
+     * to the profile, and nothing takes it back.
+     */
+    public function isRevisable(): bool
+    {
+        return !\in_array($this, [self::Rule, self::Grouping, self::SkippedLine], true);
+    }
+
+    /**
      * True for the proposals that are about values of a column: a value passed without an answer touches the lines that hold it.
      */
     public function isAboutAValue(): bool

@@ -60,6 +60,131 @@ final readonly class SeriesService
     }
 
     /**
+     * Gives another answer to a question already answered, in a series still open. It is written the way an answer is, over
+     * the old one: the entry of the model that the old answer set is set again (the target of a column, a category, a value),
+     * and the answer shown for the question is the new one. A rule, a grouping and a line left out are refused whatever the
+     * answer was: accepted, they add to the profile and a new answer would not take them back.
+     *
+     * @param array<string, mixed> $answer the shape depends on the kind of the question, see AnswerApplier
+     *
+     * @throws InvalidAnswer
+     * @throws RevisionRefused
+     */
+    public function revise(int $questionId, array $answer): void
+    {
+        $question = $this->series->findQuestion($questionId) ?? throw new \InvalidArgumentException('This question does not exist.');
+        $series = $this->series->find($question->seriesId) ?? throw new \InvalidArgumentException('This series does not exist.');
+
+        if (!$series->isOpen()) {
+            throw RevisionRefused::seriesFinished();
+        }
+
+        if ($question->isOpen()) {
+            throw RevisionRefused::notAnswered();
+        }
+
+        if (!$question->proposal->kind->isRevisable()) {
+            throw RevisionRefused::leavesATrace();
+        }
+
+        $this->transactional(function () use ($series, $question, $answer): void {
+            $before = $this->modelOf($series);
+            $after = $this->applier->apply($before, $question->proposal, $answer);
+
+            if (ProposalKind::Column === $question->proposal->kind && null !== $question->proposal->column) {
+                $header = $question->proposal->column;
+                $this->assertValuesStillApply($before, $after, $header);
+                $after = $this->withColumnInPlace($after, $before, $series, $question, $header);
+            }
+
+            $this->store($series, $after);
+            $this->series->markAnswered($question->id, $answer);
+        });
+    }
+
+    /**
+     * The values answered for a column (a family, the value of an attribute) are a "map" rule on it: they only make sense
+     * for what the column holds, so a column that carries such a rule cannot be ignored or turned into another field.
+     *
+     * @throws RevisionRefused
+     */
+    private function assertValuesStillApply(SupplierModelDefinition $before, SupplierModelDefinition $after, string $header): void
+    {
+        $mapped = false;
+
+        foreach ($before->profile['rules'] ?? [] as $rule) {
+            if ('map' === ($rule['type'] ?? null) && $header === ($rule['column'] ?? null) && !isset($rule['target'])) {
+                $mapped = true;
+            }
+        }
+
+        if ($mapped && $this->meaningOf($before, $header) !== $this->meaningOf($after, $header)) {
+            throw RevisionRefused::valuesDependOnIt();
+        }
+    }
+
+    /**
+     * @return array{field: string, name: string|null}|null null for a column that is not read
+     */
+    private function meaningOf(SupplierModelDefinition $model, string $header): ?array
+    {
+        $target = $model->profile['columns'][$header] ?? null;
+
+        return null === $target ? null : ['field' => (string) ($target['field'] ?? ''), 'name' => $target['name'] ?? null];
+    }
+
+    /**
+     * A column read again after it was ignored goes back where its first answer had put it, so that giving that answer back
+     * leaves the model as it was. An answer appends its column at the end of the columns of the model, so the columns the
+     * series asked about answered are the last ones: the column goes among them, in the order of the questions, and at the
+     * end when none is there.
+     */
+    private function withColumnInPlace(SupplierModelDefinition $after, SupplierModelDefinition $before, Series $series, Question $question, string $header): SupplierModelDefinition
+    {
+        $columns = $after->profile['columns'];
+
+        if (isset($before->profile['columns'][$header]) || !isset($columns[$header])) {
+            return $after;
+        }
+
+        $positions = [];
+
+        foreach ($series->questions as $other) {
+            if (ProposalKind::Column === $other->proposal->kind && null !== $other->proposal->column) {
+                $positions[$other->proposal->column] = min($positions[$other->proposal->column] ?? $other->position, $other->position);
+            }
+        }
+
+        $others = $columns;
+        unset($others[$header]);
+        $names = array_keys($others);
+        $tail = \count($names);
+
+        while ($tail > 0 && isset($positions[$names[$tail - 1]])) {
+            --$tail;
+        }
+
+        $answered = array_flip(\array_slice($names, $tail));
+        $placed = [];
+        $inserted = false;
+
+        foreach ($others as $name => $target) {
+            if (!$inserted && isset($answered[$name]) && $positions[$name] > $question->position) {
+                $placed[$header] = $columns[$header];
+                $inserted = true;
+            }
+
+            $placed[$name] = $target;
+        }
+
+        if (!$inserted) {
+            $placed[$header] = $columns[$header];
+        }
+
+        return $after->withChanges(['profile' => [...$after->profile, 'columns' => $placed]]);
+    }
+
+    /**
      * Answers with the proposed answer every open question whose certainty reaches the threshold of the model.
      *
      * @return int the number of questions answered
