@@ -19,8 +19,9 @@ interface WorkSourceOpener
     /**
      * @param string|null $sheet            the tab of a workbook; ignored for a text file
      * @param string|null $decimalSeparator the separator the numbers of a workbook cell are handed over with
+     * @param int         $headerLines      1, or 2 when the header is a line of groups over the line of the columns
      *
      * @throws \CsvImporter\Reader\UnreadableFileException
      */
-    public function open(string $path, ?string $sheet = null, ?string $decimalSeparator = null): WorkSource;
+    public function open(string $path, ?string $sheet = null, ?string $decimalSeparator = null, int $headerLines = 1): WorkSource;
 }

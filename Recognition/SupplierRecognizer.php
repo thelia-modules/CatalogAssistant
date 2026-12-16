@@ -89,8 +89,11 @@ final readonly class SupplierRecognizer
 
         $best = 0.0;
 
+        $twoLines = 2 === ($model->files[0]->headerLines ?? 1);
+
         foreach ($files as $file) {
-            $best = max($best, $this->similarity($model->headers, $this->normalizer->normalizeAll($file->headers)));
+            $headers = $twoLines && null !== $file->twoLineHeaders ? $file->twoLineHeaders : $file->headers;
+            $best = max($best, $this->similarity($model->headers, $this->normalizer->normalizeAll($headers)));
         }
 
         return $best;

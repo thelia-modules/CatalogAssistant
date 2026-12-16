@@ -55,7 +55,11 @@ final readonly class DepositAnalyzer
      */
     public function analyse(string $modelName, array $files, string $locale, array $exclusions = []): AnalysisOutcome
     {
-        $descriptions = array_map(fn (DepositInput $input): DepositFile => new DepositFile($input->name, $this->sampler->headersOf($input)), $files);
+        $descriptions = array_map(function (DepositInput $input): DepositFile {
+            $read = $this->sampler->readHeaders($input);
+
+            return new DepositFile($input->name, $read['headers'], $read['twoLines']);
+        }, $files);
         $recognition = $this->recognizer->recognize($this->models->all(), $descriptions);
 
         if (RecognitionStatus::Ambiguous === $recognition->status) {

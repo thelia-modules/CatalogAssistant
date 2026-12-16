@@ -145,7 +145,15 @@ final readonly class AnalysisInterpreter
             }
 
             $seen[$file['file']] = true;
-            $sample = $samples[$file['file']];
+            $headerLines = $file['headerLines'] ?? 1;
+            $sample = \is_int($headerLines) ? $samples[$file['file']]->readingFor($headerLines) : null;
+
+            if (null === $sample) {
+                $errors[] = $at.': "headerLines" is the number of header lines the file was offered with: 1, or 2 when the headers of the documents are given for a header of two lines';
+
+                continue;
+            }
+
             $layout = FileLayout::tryFrom((string) ($file['layout'] ?? ''));
             $key = (string) ($file['key'] ?? '');
             $role = trim((string) ($file['role'] ?? ''));
@@ -198,6 +206,7 @@ final readonly class AnalysisInterpreter
                 'role' => $role,
                 'layout' => $layout,
                 'key' => $key,
+                'headerLines' => $headerLines,
                 'nameColumn' => $nameColumn,
                 'valueColumn' => $valueColumn,
                 'keep' => $keep,
@@ -213,7 +222,7 @@ final readonly class AnalysisInterpreter
 
         foreach ($built as $position => $file) {
             try {
-                $definition = new FileDefinition($file['role'], $file['layout'], $file['key'], $patterns[$position], null, $file['nameColumn'], $file['valueColumn'], $file['keep']);
+                $definition = new FileDefinition($file['role'], $file['layout'], $file['key'], $patterns[$position], null, $file['nameColumn'], $file['valueColumn'], $file['keep'], $file['headerLines']);
             } catch (InvalidSupplierModel $invalid) {
                 $errors[] = \sprintf('files[%d]: %s', $position, $invalid->getMessage());
 

@@ -36,6 +36,7 @@ final readonly class AnalysisSchemas
                 'role' => $text,
                 'layout' => ['type' => 'string', 'enum' => ['wide', 'long']],
                 'key' => $text,
+                'headerLines' => ['type' => 'integer', 'enum' => [1, 2]],
                 'nameColumn' => $nullableText,
                 'valueColumn' => $nullableText,
                 'keep' => ['type' => ['array', 'null'], 'items' => $text],

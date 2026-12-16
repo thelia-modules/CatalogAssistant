@@ -251,7 +251,7 @@ final readonly class NewValueResolver
             }
 
             foreach (DepositFiles::matching($definition, $inputs) as $input) {
-                $source = $this->opener->open($input->path, $definition->sheet, $model->decimalSeparator);
+                $source = $this->opener->open($input->path, $definition->sheet, $model->decimalSeparator, $definition->headerLines);
                 $headers = $source->headers();
                 $present = [];
 

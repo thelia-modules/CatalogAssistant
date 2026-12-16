@@ -96,7 +96,7 @@ final readonly class DepositPresenter
                 return null;
             }
 
-            $files[] = new DepositFile($file->name, $file->headers);
+            $files[] = new DepositFile($file->name, $file->headers, $file->twoLineHeaders);
         }
 
         $result = $this->recognizer->recognize($this->models->all(), $files);

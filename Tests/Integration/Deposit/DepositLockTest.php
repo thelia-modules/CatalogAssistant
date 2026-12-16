@@ -180,7 +180,7 @@ final class DepositLockTest extends DepositTestCase
             {
             }
 
-            public function open(string $path, ?string $sheet = null, ?string $decimalSeparator = null): WorkSource
+            public function open(string $path, ?string $sheet = null, ?string $decimalSeparator = null, int $headerLines = 1): WorkSource
             {
                 $this->seen[] = ($this->probe)();
 

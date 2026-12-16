@@ -49,7 +49,7 @@ final readonly class ProfileRows
         $ruleSet = $this->rules->fromArray(array_values($model->profile['rules'] ?? []));
 
         foreach (DepositFiles::matching($definition, $inputs) as $input) {
-            foreach ($this->opener->open($input->path, $definition->sheet, $model->decimalSeparator)->rows() as $row) {
+            foreach ($this->opener->open($input->path, $definition->sheet, $model->decimalSeparator, $definition->headerLines)->rows() as $row) {
                 if (null !== $row->problem) {
                     continue;
                 }

@@ -73,7 +73,7 @@ final readonly class FeatureInventoryReader
         try {
             foreach ($model->files as $definition) {
                 foreach ($this->pathsOf($definition, $paths, $names) as $path) {
-                    $source = $this->opener->open($path, $definition->sheet, $model->decimalSeparator);
+                    $source = $this->opener->open($path, $definition->sheet, $model->decimalSeparator, $definition->headerLines);
                     $headers = $source->headers();
                     $this->assertHeaders($definition, $headers, $names[$path] ?? basename($path));
 

@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace CatalogAssistant\Analysis;
 
 use CatalogAssistant\Merge\WorkSourceOpener;
+use CsvImporter\Reader\UnreadableFileException;
 
 /**
  * Reads a file once, as a stream, and keeps what the analysis needs: a sample that is varied (the start, lines
@@ -29,21 +30,60 @@ final readonly class FileSampler
     /**
      * @return list<string>
      *
-     * @throws \CsvImporter\Reader\UnreadableFileException
+     * @throws UnreadableFileException
      */
-    public function headersOf(DepositInput $input, ?string $sheet = null): array
+    public function headersOf(DepositInput $input, ?string $sheet = null, int $headerLines = 1): array
     {
-        return $this->opener->open($input->path, $sheet)->headers();
+        return $this->opener->open($input->path, $sheet, null, $headerLines)->headers();
     }
 
     /**
-     * @param int|null $maxRows stops reading after this many readable rows: the sample then holds the start of the file and its row count is the number read, not the size of the file; null reads the whole file
+     * The headers of a file whose supplier is not known: the first line, and when the first two lines can be read
+     * as one header (a line of groups over the line of the columns) and give more columns, that reading as well. A
+     * workbook whose merged groups make the first line unreadable gives the second reading only.
      *
-     * @throws \CsvImporter\Reader\UnreadableFileException
+     * @param bool $probeTwoLines false reads the first two lines only when the first one cannot be read: the probe opens the file a second time
+     *
+     * @return array{headers: list<string>, headerLines: int, twoLines: list<string>|null} headerLines is the number of lines `headers` was read from
+     *
+     * @throws UnreadableFileException
      */
-    public function sample(DepositInput $input, ?string $sheet = null, ?string $decimalSeparator = null, ?int $maxRows = null): FileSample
+    public function readHeaders(DepositInput $input, ?string $sheet = null, bool $probeTwoLines = true): array
     {
-        $source = $this->opener->open($input->path, $sheet, $decimalSeparator);
+        try {
+            $headers = $this->headersOf($input, $sheet);
+        } catch (UnreadableFileException $unreadable) {
+            try {
+                $twoLines = $this->headersOf($input, $sheet, 2);
+            } catch (UnreadableFileException) {
+                throw $unreadable;
+            }
+
+            return ['headers' => $twoLines, 'headerLines' => 2, 'twoLines' => $twoLines];
+        }
+
+        if (!$probeTwoLines) {
+            return ['headers' => $headers, 'headerLines' => 1, 'twoLines' => null];
+        }
+
+        try {
+            $twoLines = $this->headersOf($input, $sheet, 2);
+        } catch (UnreadableFileException) {
+            return ['headers' => $headers, 'headerLines' => 1, 'twoLines' => null];
+        }
+
+        return ['headers' => $headers, 'headerLines' => 1, 'twoLines' => \count($twoLines) > \count($headers) ? $twoLines : null];
+    }
+
+    /**
+     * @param int      $headerLines 1, or 2 when the header is a line of groups over the line of the columns
+     * @param int|null $maxRows     stops reading after this many readable rows: the sample then holds the start of the file and its row count is the number read, not the size of the file; null reads the whole file
+     *
+     * @throws UnreadableFileException
+     */
+    public function sample(DepositInput $input, ?string $sheet = null, ?string $decimalSeparator = null, ?int $maxRows = null, int $headerLines = 1): FileSample
+    {
+        $source = $this->opener->open($input->path, $sheet, $decimalSeparator, $headerLines);
         $headers = $source->headers();
 
         $rowCount = 0;
@@ -106,7 +146,7 @@ final readonly class FileSampler
             $columns[$header] = ['values' => $complete ? $values : [], 'complete' => $complete];
         }
 
-        return new FileSample($input->name, $headers, $rowCount, $unreadable, $rows, $columns);
+        return new FileSample($input->name, $headers, $rowCount, $unreadable, $rows, $columns, null, $headerLines);
     }
 
     /**

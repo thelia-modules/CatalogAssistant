@@ -28,8 +28,8 @@ final readonly class ReaderFactoryWorkSourceOpener implements WorkSourceOpener
     {
     }
 
-    public function open(string $path, ?string $sheet = null, ?string $decimalSeparator = null): WorkSource
+    public function open(string $path, ?string $sheet = null, ?string $decimalSeparator = null, int $headerLines = 1): WorkSource
     {
-        return new TabularWorkSource($this->readers->open($path, null, null, $sheet, $decimalSeparator));
+        return new TabularWorkSource($this->readers->open($path, null, null, $sheet, $decimalSeparator, $headerLines));
     }
 }

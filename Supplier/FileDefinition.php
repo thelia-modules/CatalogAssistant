@@ -24,7 +24,8 @@ use Symfony\Component\DependencyInjection\Attribute\Exclude;
 final readonly class FileDefinition
 {
     /**
-     * @param list<string>|null $keep names kept by the pivot of a long file; null keeps every name
+     * @param list<string>|null $keep        names kept by the pivot of a long file; null keeps every name
+     * @param int               $headerLines the lines the header spans: 1, or 2 for a line of groups over the line of the columns
      */
     public function __construct(
         public string $role,
@@ -35,9 +36,14 @@ final readonly class FileDefinition
         public ?string $nameColumn = null,
         public ?string $valueColumn = null,
         public ?array $keep = null,
+        public int $headerLines = 1,
     ) {
         if ('' === trim($role) || '' === trim($key)) {
             throw new InvalidSupplierModel('A file needs a role and the header of its key column');
+        }
+
+        if (!\in_array($headerLines, [1, 2], true)) {
+            throw new InvalidSupplierModel(\sprintf('The header of the file "%s" spans 1 or 2 lines', $role));
         }
 
         if (FileLayout::Long === $layout && (null === $nameColumn || '' === trim($nameColumn) || null === $valueColumn || '' === trim($valueColumn))) {
@@ -62,6 +68,12 @@ final readonly class FileDefinition
             throw new InvalidSupplierModel('"keep" is a list of names');
         }
 
+        $headerLines = $data['headerLines'] ?? 1;
+
+        if (!\is_int($headerLines)) {
+            throw new InvalidSupplierModel('"headerLines" is 1 or 2');
+        }
+
         return new self(
             self::text($data, 'role') ?? '',
             $layout,
@@ -71,6 +83,7 @@ final readonly class FileDefinition
             self::text($data, 'nameColumn'),
             self::text($data, 'valueColumn'),
             $keep,
+            $headerLines,
         );
     }
 
@@ -85,6 +98,10 @@ final readonly class FileDefinition
             $data['nameColumn'] = $this->nameColumn;
             $data['valueColumn'] = $this->valueColumn;
             $data['keep'] = $this->keep;
+        }
+
+        if (1 !== $this->headerLines) {
+            $data['headerLines'] = $this->headerLines;
         }
 
         return $data;

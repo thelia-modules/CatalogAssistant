@@ -48,7 +48,7 @@ final readonly class FileAnalyzer
 
         Answer with the requested structure only. Use only columns that exist in the files. Never invent a value, a column or a category the data does not show.
 
-        Files. Describe every file once, by its number. Put the file that holds the articles first. "layout" is "wide" when each line is an article and each column a data, "long" when each line is one data of one article (a column holds the name of the data, another its value; then give "nameColumn", "valueColumn" and "keep", the names worth keeping, taken from the values of the name column, or null for all). "key" is the header of the column that holds the reference of the article in this file. "decimalSeparator" is the separator of the numbers of the supplier, "," or ".", or null when there is no decimal number.
+        Files. Describe every file once, by its number. A file whose header spans two lines (a line of groups, often over merged cells, then the line of the columns) is described with "headerLines" 2, and then only with the headers given for that reading, each one being the group, a space, then the column; give 1 otherwise. Put the file that holds the articles first. "layout" is "wide" when each line is an article and each column a data, "long" when each line is one data of one article (a column holds the name of the data, another its value; then give "nameColumn", "valueColumn" and "keep", the names worth keeping, taken from the values of the name column, or null for all). "key" is the header of the column that holds the reference of the article in this file. "decimalSeparator" is the separator of the numbers of the supplier, "," or ".", or null when there is no decimal number.
 
         Columns. The columns you can name are the headers of the files in wide layout, where the key column of every file is called by the header of the key of the first file, and the names kept from a file in long layout. List the columns the import should read, with "field":
         - reference: the reference of the article, one per line of the import; exactly one column
@@ -101,7 +101,7 @@ final readonly class FileAnalyzer
         }
 
         $files = array_values($files);
-        $samples = array_map(fn (DepositInput $input): FileSample => $this->sampler->sample($input), $files);
+        $samples = array_map($this->sampleOf(...), $files);
         $index = new ShopIndex($shop, $exclusions);
 
         $contents = [];
@@ -133,5 +133,22 @@ final readonly class FileAnalyzer
         \assert($interpretation instanceof Interpretation && null !== $interpretation->skeleton && null !== $interpretation->candidate);
 
         return new FileAnalysis($interpretation->skeleton, $interpretation->candidate, $interpretation->proposals, $result->cost, $result->attempts, $result->logIds);
+    }
+
+    /**
+     * A file whose first line cannot be a header (merged groups) is read on two lines; one whose first two lines
+     * may be one header is read both ways, and the answer says which.
+     */
+    private function sampleOf(DepositInput $input): FileSample
+    {
+        $read = $this->sampler->readHeaders($input);
+
+        if (2 === $read['headerLines']) {
+            return $this->sampler->sample($input, null, null, null, 2);
+        }
+
+        $sample = $this->sampler->sample($input);
+
+        return null === $read['twoLines'] ? $sample : $sample->withTwoLineReading($this->sampler->sample($input, null, null, null, 2));
     }
 }

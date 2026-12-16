@@ -104,7 +104,7 @@ final readonly class DepositMerger
                 continue;
             }
 
-            foreach ($this->opener->open($source->path, $definition->sheet, $decimalSeparator)->headers() as $header) {
+            foreach ($this->opener->open($source->path, $definition->sheet, $decimalSeparator, $definition->headerLines)->headers() as $header) {
                 if ($header !== $definition->key) {
                     $owners[$header] ??= $source;
                 }
@@ -119,7 +119,7 @@ final readonly class DepositMerger
     private function mergeFile(string $batch, string $joinKey, DepositSource $source, int $index, array $labels, MergeReport $report, ?string $decimalSeparator, array &$owners): void
     {
         $definition = $source->definition;
-        $reader = $this->opener->open($source->path, $definition->sheet, $decimalSeparator);
+        $reader = $this->opener->open($source->path, $definition->sheet, $decimalSeparator, $definition->headerLines);
         $headers = $reader->headers();
         $this->assertHeaders($joinKey, $source, $headers);
         $long = FileLayout::Long === $definition->layout;

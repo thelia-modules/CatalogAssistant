@@ -388,7 +388,7 @@ final readonly class DepositStore
         chmod($path, 0o600);
 
         try {
-            [$headers, $sheets] = $this->inspect(new DepositInput($path, $name), $workbook, $model);
+            [$headers, $sheets, $twoLineHeaders] = $this->inspect(new DepositInput($path, $name), $workbook, $model);
         } catch (DepositRefused $refused) {
             @unlink($path);
 
@@ -407,7 +407,7 @@ final readonly class DepositStore
             throw new DepositRefused('The file "%name%" could not be stored', ['%name%' => $name]);
         }
 
-        return new DepositedFile($path, $name, (int) filesize($path), $hash, $headers, $sheets);
+        return new DepositedFile($path, $name, (int) filesize($path), $hash, $headers, $sheets, $twoLineHeaders);
     }
 
     /**
@@ -416,7 +416,7 @@ final readonly class DepositStore
      * The sheets read are the ones the supplier model names for a file of this name when the deposit is for a known
      * supplier, every sheet of a workbook otherwise.
      *
-     * @return array{0: list<string>, 1: list<string>} the headers of the sheet the deposit is read from, and the sheets of the workbook
+     * @return array{0: list<string>, 1: list<string>, 2: list<string>|null} the headers of the sheet the deposit is read from, the sheets of the workbook, and the headers of the first two lines read as one when the file looks like that
      *
      * @throws DepositRefused
      * @throws UnreadableFileException
@@ -424,7 +424,8 @@ final readonly class DepositStore
     private function inspect(DepositInput $input, bool $workbook, ?SupplierModelDefinition $model): array
     {
         $targets = null === $model ? [null] : $this->sheetsOfModel($model, $input->name);
-        $headers = $this->sampler->headersOf($input, $targets[0]);
+        $read = $this->sampler->readHeaders($input, $targets[0]);
+        $headers = $read['headers'];
         $this->assertColumns($headers, $input->name);
 
         $sheets = $workbook ? $this->workbooks->of($input->path) : [];
@@ -434,10 +435,10 @@ final readonly class DepositStore
         }
 
         foreach (\array_slice($targets, 1) as $sheet) {
-            $this->assertColumns($this->sampler->headersOf($input, $sheet), $input->name);
+            $this->assertColumns($this->sampler->readHeaders($input, $sheet, false)['headers'], $input->name);
         }
 
-        return [$headers, $sheets];
+        return [$headers, $sheets, $read['twoLines']];
     }
 
     /**

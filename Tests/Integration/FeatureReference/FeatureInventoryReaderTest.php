@@ -93,6 +93,20 @@ final class FeatureInventoryReaderTest extends IntegrationTestCase
         self::assertSame(['Matte| Glossy'], $inventory->features['Finish']->combinations);
     }
 
+    public function testAWideFileOnTwoHeaderLinesIsReadUnderTheComposedNames(): void
+    {
+        $data = self::model()->toArray();
+        $data['files'] = [['role' => 'price', 'pattern' => 'tarif_*.csv', 'sheet' => null, 'layout' => 'wide', 'key' => 'REF', 'headerLines' => 2]];
+        $data['profile']['columns'] += ['Finish Color' => ['field' => 'feature', 'name' => 'Color']];
+        $path = $this->writeFile('tarif_a.csv', "REF;Finish;\n;Color;Grip\nA1;Glossy;x\nA2;Matte;y\nA3;Glossy;z\n");
+
+        $inventory = $this->reader()->read(SupplierModelDefinition::fromArray($data), [$path]);
+
+        self::assertSame(['Finish Color'], array_keys($inventory->features));
+        self::assertSame(['Glossy' => 2, 'Matte' => 1], $inventory->features['Finish Color']->values);
+        self::assertSame(3, $inventory->features['Finish Color']->articles);
+    }
+
     public function testAColumnAlreadyDecidedInTheDictionaryIsAFeatureEvenWhenTheProfileDoesNotReadIt(): void
     {
         $path = $this->writeFile('tarif_a.csv', "Référence;Désignation;Finish;Poids\nA1;One;Glossy;10\n");

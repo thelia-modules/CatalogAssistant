@@ -16,7 +16,10 @@ namespace CatalogAssistant\Tests\Http;
 
 use CatalogAssistant\Admin\Presenter\SeriesPresenter;
 use CatalogAssistant\Model\DepositQuery;
+use CatalogAssistant\Supplier\SupplierModelDefinition;
+use CatalogAssistant\Supplier\SupplierModelRepository;
 use CatalogAssistant\Tests\Ai\ScriptedGateway;
+use CatalogAssistant\Tests\Unit\Supplier\SupplierModelDefinitionTest;
 use Symfony\Component\DomCrawler\Crawler;
 
 /**
@@ -50,6 +53,45 @@ final class StoredHeadersScreensTest extends DepositScreenTestCase
         self::assertResponseIsSuccessful();
         self::assertCount(1, $page->filter('[data-testid="catalog-assistant-deposit-recognized"]'), 'the page did not open the files: it still says what it said at the deposit');
         self::assertStringContainsString('Acme Distribution', $page->filter('[data-testid="catalog-assistant-deposit-recognized"]')->text());
+    }
+
+    private function twoLineModel(): void
+    {
+        $data = SupplierModelDefinitionTest::example();
+        $data['name'] = 'Double header zz';
+        $data['recognition'] = ['headers' => ['REF', 'Dimensions Longueur', 'Dimensions Largeur', 'Dimensions Poids', 'Prix HT']];
+        $data['files'] = [['role' => 'price', 'pattern' => 'acme_tarif_*', 'sheet' => null, 'layout' => 'wide', 'key' => 'REF', 'headerLines' => 2]];
+        $data['profile']['columns'] = ['REF' => ['field' => 'reference'], 'Prix HT' => ['field' => 'price']];
+        $data['profile']['rules'] = [];
+
+        (new SupplierModelRepository())->save(SupplierModelDefinition::fromArray($data));
+    }
+
+    public function testAKnownModelOnTwoHeaderLinesIsRecognisedOnTheDepositPageOfATextFile(): void
+    {
+        $this->loginAs($this->factory->admin());
+        $this->twoLineModel();
+
+        $id = $this->depositFiles(['acme_tarif_2026.csv' => "REF;Dimensions;;;Prix\n;Longueur;Largeur;Poids;HT\nA1;10;5;2,5;12,00\n"]);
+        $page = $this->get('/admin/catalog-assistant/deposit/'.$id);
+
+        self::assertResponseIsSuccessful();
+        self::assertCount(1, $page->filter('[data-testid="catalog-assistant-deposit-recognized"]'));
+        self::assertStringContainsString('Double header zz', $page->filter('[data-testid="catalog-assistant-deposit-recognized"]')->text());
+    }
+
+    public function testAPlainFileStoresNoSecondReadingAndIsStillRecognisedOnItsFirstLine(): void
+    {
+        $this->loginAs($this->factory->admin());
+        $this->savedModel();
+        $id = $this->depositFiles(['acme_tarif_2026.csv' => self::TARIFF, 'acme_caracteristiques_2026.csv' => self::FEATURES]);
+        $row = DepositQuery::create()->findPk($id);
+        $stored = json_decode($row->getFiles(), true, 16, \JSON_THROW_ON_ERROR);
+        self::assertArrayNotHasKey('twoLineHeaders', $stored[0], 'a plain file stores no second reading');
+
+        $page = $this->get('/admin/catalog-assistant/deposit/'.$id);
+
+        self::assertCount(1, $page->filter('[data-testid="catalog-assistant-deposit-recognized"]'));
     }
 
     public function testADepositMadeBeforeTheHeadersWereKeptSaysItsFilesCannotBeReadAnyMore(): void

@@ -25,8 +25,10 @@ final readonly class FileSample
 {
     /**
      * @param list<string>                                                     $headers
-     * @param list<array{line: int, cells: array<string, string>}>             $rows     the sample, in file order
-     * @param array<string, array{values: array<string, int>, complete: bool}> $distinct by header: value => number of rows; complete is false when the column holds more distinct values than are tracked
+     * @param list<array{line: int, cells: array<string, string>}>             $rows           the sample, in file order
+     * @param array<string, array{values: array<string, int>, complete: bool}> $distinct       by header: value => number of rows; complete is false when the column holds more distinct values than are tracked
+     * @param self|null                                                        $twoLineReading the same file read with a header of two lines, offered when the first two lines may be one header
+     * @param int                                                              $headerLines    the lines the headers were read from
      */
     public function __construct(
         public string $name,
@@ -35,7 +37,26 @@ final readonly class FileSample
         public int $unreadableRows,
         public array $rows,
         public array $distinct,
+        public ?self $twoLineReading = null,
+        public int $headerLines = 1,
     ) {
+    }
+
+    public function withTwoLineReading(self $reading): self
+    {
+        return new self($this->name, $this->headers, $this->rowCount, $this->unreadableRows, $this->rows, $this->distinct, $reading, $this->headerLines);
+    }
+
+    /**
+     * The sample as read with a header of this many lines, null when the file was not read that way.
+     */
+    public function readingFor(int $headerLines): ?self
+    {
+        if ($this->headerLines === $headerLines) {
+            return $this;
+        }
+
+        return 2 === $headerLines ? $this->twoLineReading : null;
     }
 
     /**
@@ -48,6 +69,12 @@ final readonly class FileSample
             \sprintf('Rows: %d', $this->rowCount),
             'Headers: '.implode(' | ', $this->headers),
         ];
+
+        if (2 === $this->headerLines) {
+            $lines[] = 'The header of this file spans its first two lines: a line of groups, then the line of the columns. Each header is the group, a space, then the column.';
+        } elseif (null !== $this->twoLineReading) {
+            $lines[] = 'If the first two lines of this file are one header (a line of groups over the line of the columns), the headers are: '.implode(' | ', $this->twoLineReading->headers);
+        }
 
         $lines[] = 'Columns with few distinct values (value x number of rows):';
         $budget = AnalysisBounds::DISTINCT_CHARACTERS_PER_FILE;
