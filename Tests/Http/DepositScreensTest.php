@@ -389,7 +389,7 @@ final class DepositScreensTest extends DepositScreenTestCase
         $page = $this->get('/admin/catalog-assistant/deposit/'.$id);
 
         self::assertSame('done', $page->filter('[data-testid="catalog-assistant-deposit-analysis-status"]')->attr('data-status'));
-        self::assertSame('0.021000', $page->filter('[data-testid="catalog-assistant-deposit-cost-value"]')->text());
+        self::assertSame('$0.02', $page->filter('[data-testid="catalog-assistant-deposit-cost-value"]')->text(), 'a sum of money in the language of the page');
         self::assertSame('2', $page->filter('[data-testid="catalog-assistant-deposit-requests-value"]')->text());
         self::assertCount(2, $this->gateway->script->requests);
         $series = $page->filter('[data-testid="catalog-assistant-deposit-series-link"]');

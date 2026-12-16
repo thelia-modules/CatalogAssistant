@@ -86,6 +86,9 @@
                 {% if question.reason %}
                     <p class="small text-body-secondary mb-2 text-break" data-testid="catalog-assistant-series-reason"><strong>{{ 'Why I ask the question'|trans({}, domain) }}</strong> : {{ question.reason }}</p>
                 {% endif %}
+                {% if question.weight_note %}
+                    <p class="small text-body-secondary mb-2 text-break" data-testid="catalog-assistant-series-weight-note">{{ question.weight_note }}</p>
+                {% endif %}
                 {% if question.example %}
                     <p class="small text-body-secondary mb-2 text-break" data-testid="catalog-assistant-series-example">{{ 'Example from the file:'|trans({}, domain) }} <code>{{ question.example.parent }}</code> {{ 'gathers'|trans({}, domain) }} {% for member in question.example.members %}<code>{{ member }}</code> {% endfor %}</p>
                 {% endif %}
@@ -274,7 +277,7 @@
                                 <th scope="row" class="fw-normal text-break" data-testid="catalog-assistant-series-column-header">{{ column.header }}</th>
                                 <td data-testid="catalog-assistant-series-column-target">
                                     {% if column.field %}
-                                        {{ column.label }}{% if column.name %} "<span class="text-break">{{ column.name }}</span>"{% endif %}{% if column.locale %} ({{ column.locale }}){% endif %}
+                                        {{ column.label }}{% if column.name %} "<span class="text-break">{{ column.name }}</span>"{% endif %}{% if column.locale %} ({{ column.locale|catalog_assistant_language }}){% endif %}
                                         {% if column.proposed %}<span class="badge text-bg-warning ms-1" data-testid="catalog-assistant-series-column-proposed">{{ 'Proposed'|trans({}, domain) }}</span>{% endif %}
                                     {% else %}
                                         <span class="text-muted">{{ 'Ignored'|trans({}, domain) }}</span>

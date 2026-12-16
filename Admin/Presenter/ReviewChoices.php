@@ -21,7 +21,8 @@ use Propel\Runtime\Propel;
 use Thelia\Model\ProductQuery;
 
 /**
- * The values a correction can take, for the forms of the review: brands and templates by title, categories by path.
+ * The values a correction can take, for the forms of the review: brands and templates by title, categories by path. A title is in
+ * the language asked for, else in the default language of the shop, else in any other language, else the identifier.
  */
 final readonly class ReviewChoices
 {
@@ -39,7 +40,7 @@ final readonly class ReviewChoices
      */
     public function brands(string $locale): array
     {
-        return $this->titled('SELECT b.`id`, i.`locale`, i.`title` AS `title` FROM `brand` b INNER JOIN `brand_i18n` i ON i.`id` = b.`id` WHERE i.`locale` IN (?, ?)', $locale);
+        return $this->titled('SELECT b.`id`, i.`locale`, i.`title` AS `title` FROM `brand` b INNER JOIN `brand_i18n` i ON i.`id` = b.`id` ORDER BY i.`locale`', $locale);
     }
 
     /**
@@ -47,7 +48,7 @@ final readonly class ReviewChoices
      */
     public function templates(string $locale): array
     {
-        return $this->titled('SELECT t.`id`, i.`locale`, i.`name` AS `title` FROM `template` t INNER JOIN `template_i18n` i ON i.`id` = t.`id` WHERE i.`locale` IN (?, ?)', $locale);
+        return $this->titled('SELECT t.`id`, i.`locale`, i.`name` AS `title` FROM `template` t INNER JOIN `template_i18n` i ON i.`id` = t.`id` ORDER BY i.`locale`', $locale);
     }
 
     /**
@@ -106,7 +107,7 @@ final readonly class ReviewChoices
     {
         $default = $this->languages->defaultLocale();
         $statement = Propel::getConnection()->prepare($sql);
-        $statement->execute([$locale, $default]);
+        $statement->execute();
         $byId = [];
 
         foreach ($statement->fetchAll(\PDO::FETCH_ASSOC) as $row) {
@@ -116,7 +117,16 @@ final readonly class ReviewChoices
         $choices = [];
 
         foreach ($byId as $id => $titles) {
-            $title = '' !== ($titles[$locale] ?? '') ? $titles[$locale] : ($titles[$default] ?? '');
+            $title = '';
+
+            foreach ([$titles[$locale] ?? '', $titles[$default] ?? '', ...array_values($titles)] as $candidate) {
+                if ('' !== $candidate) {
+                    $title = $candidate;
+
+                    break;
+                }
+            }
+
             $choices[] = ['id' => $id, 'title' => '' === $title ? '#'.$id : $title];
         }
 

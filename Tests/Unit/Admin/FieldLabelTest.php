@@ -45,10 +45,12 @@ final class FieldLabelTest extends TestCase
         yield 'price in English' => ['en_US', 'price', null, null, 'Price'];
         yield 'brand' => ['fr_FR', 'brand', null, null, 'Marque'];
         yield 'category' => ['fr_FR', 'category', null, null, 'Catégorie'];
-        yield 'title with its language' => ['fr_FR', 'title', null, 'fr_FR', 'Titre (fr_FR)'];
+        yield 'title with its language' => ['fr_FR', 'title', null, 'fr_FR', 'Titre (Français)'];
+        yield 'title with its language in English' => ['en_US', 'title', null, 'fr_FR', 'Title (French)'];
+        yield 'a language nobody knows stays as it is' => ['fr_FR', 'title', null, 'zz_ZZ', 'Titre (zz_ZZ)'];
         yield 'feature with its name' => ['fr_FR', 'feature', 'Material', null, 'Caractéristique « Material »'];
         yield 'feature with its name in English' => ['en_US', 'feature', 'Material', null, 'Feature "Material"'];
-        yield 'attribute with its name and language' => ['fr_FR', 'attribute', 'Taille', 'fr_FR', 'Attribut « Taille » (fr_FR)'];
+        yield 'attribute with its name and language' => ['fr_FR', 'attribute', 'Taille', 'fr_FR', 'Attribut « Taille » (Français)'];
         yield 'an empty name is no name' => ['fr_FR', 'feature', '  ', '', 'Caractéristique'];
         yield 'left out' => ['fr_FR', 'ignore', null, null, 'Ignorée'];
         yield 'a field the importer does not know is kept as it is' => ['fr_FR', 'mystery', null, null, 'mystery'];
@@ -56,7 +58,7 @@ final class FieldLabelTest extends TestCase
 
     public function testAnAnswerIsReadWithItsNameAndItsLanguage(): void
     {
-        self::assertSame('Caractéristique « Material » (en_US)', $this->translated('fr_FR')->ofAnswer(['field' => 'feature', 'name' => 'Material', 'locale' => 'en_US']));
+        self::assertSame('Caractéristique « Material » (Anglais)', $this->translated('fr_FR')->ofAnswer(['field' => 'feature', 'name' => 'Material', 'locale' => 'en_US']));
         self::assertSame('Prix', $this->translated('fr_FR')->ofAnswer(['field' => 'price', 'name' => null, 'locale' => null]));
     }
 

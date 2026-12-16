@@ -87,6 +87,7 @@ final class SeriesScreensTest extends DepositScreenTestCase
         self::assertSame('Tarif supplier', $page->filter('[data-testid="catalog-assistant-series-name"]')->text());
         self::assertCount(6, $page->filter('[data-testid="catalog-assistant-series-column"]'));
         self::assertSame(['S', 'M'], $page->filter('[data-testid="catalog-assistant-series-column"]')->eq(3)->filter('[data-testid="catalog-assistant-series-column-examples"] .badge')->each(static fn (Crawler $node): string => trim($node->text())));
+        self::assertStringContainsString('(French)', $page->filter('[data-testid="catalog-assistant-series-column"]')->eq(1)->filter('[data-testid="catalog-assistant-series-column-target"]')->text(), 'the language of a text column is named, not coded');
         self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-accept-all"]'));
         self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-finish"]'));
         self::assertCount(0, $page->filter('[data-testid="catalog-assistant-series-no-question"]'));
@@ -534,6 +535,23 @@ final class SeriesScreensTest extends DepositScreenTestCase
         self::assertSame('Ouverte', trim($this->get('/admin/catalog-assistant/series/'.$second)->filter($status)->text()), 'the French state is not the verb "Ouvrir"');
     }
 
+    public function testTheQuestionOfAWeightInGramsSaysInTheLanguageOfTheInterfaceThatItIsConverted(): void
+    {
+        $model = (int) $this->savedModel('Weight supplier '.uniqid())->id;
+        $weight = new Proposal(ProposalKind::Column, 'Poids (g)', 'Poids (g)', ['%column%' => 'Poids (g)', '%target%' => 'weight'], ['field' => 'weight', 'name' => null, 'locale' => null], [], 0.97, 'The header says so', 12, false, ['weightUnit' => 'g']);
+        $other = new Proposal(ProposalKind::Column, 'Titre', 'Titre', ['%column%' => 'Titre', '%target%' => 'title'], ['field' => 'title', 'name' => null, 'locale' => 'fr_FR'], [], 0.6, 'A title.', 12);
+        $series = (new SeriesRepository())->create('Weight series', 'en_US', $model, null, [$weight, $other]);
+        $this->useInterfaceLanguage('fr_FR');
+        $this->loginAs($this->factory->admin(['locale' => 'fr_FR']));
+
+        $page = $this->get('/admin/catalog-assistant/series/'.$series);
+        $notes = $page->filter('[data-testid="catalog-assistant-series-weight-note"]');
+
+        self::assertCount(1, $notes, 'the question of the weight column says it');
+        self::assertSame('Si c\'est le poids, il est converti de g en kg, l\'unité du poids dans le catalogue', trim($notes->text()));
+        self::assertCount(0, $page->filter('[data-state="next"] [data-testid="catalog-assistant-series-weight-note"]'), 'only the question asked shows it');
+    }
+
     public function testTheSentencesNameTheFieldsOfTheSheetAndNotTheirCodes(): void
     {
         ['series' => $series, 'questions' => $questions] = $this->revisableSeries();
@@ -550,7 +568,7 @@ final class SeriesScreensTest extends DepositScreenTestCase
 
         $nextTexts = $page->filter('[data-state="next"] [data-testid="catalog-assistant-series-label"]')->each(static fn (Crawler $node): string => trim($node->text()));
         self::assertContains('La colonne « Matière » contient : Caractéristique « Material »', $nextTexts, 'a feature is told with its name');
-        self::assertContains('La colonne « Titre » contient : Titre (fr_FR)', $nextTexts, 'a text field is told with its language');
+        self::assertContains('La colonne « Titre » contient : Titre (Français)', $nextTexts, 'a text field is told with its language');
 
         $options = $current->filter('select[name="answer[field]"] option')->each(static fn (Crawler $node): string => trim($node->text()));
         self::assertContains('Prix', $options);

@@ -25,6 +25,7 @@ final class MergeReport
     public int $rowsKept = 0;
     public int $rowsFiltered = 0;
     public int $rowsWithoutKey = 0;
+    public int $rowsOfLabels = 0;
     public int $rowsUnreadable = 0;
     public int $namesDropped = 0;
     public int $cellsWritten = 0;
@@ -40,6 +41,9 @@ final class MergeReport
 
     /** @var list<RepeatedReferences> */
     private array $repeatedReferences = [];
+
+    /** @var list<LabelLine> */
+    private array $labelLines = [];
 
     public function addColumn(string $column): void
     {
@@ -111,6 +115,19 @@ final class MergeReport
         }
 
         $this->repeatedReferences[] = new RepeatedReferences($file, $rows, \array_slice($examples, 0, RepeatedReferences::MAX_EXAMPLES));
+    }
+
+    public function addLabelLine(string $file, int $line, string $key): void
+    {
+        $this->labelLines[] = new LabelLine($file, $line, $key);
+    }
+
+    /**
+     * @return list<LabelLine> in the order of the files
+     */
+    public function labelLines(): array
+    {
+        return $this->labelLines;
     }
 
     /**

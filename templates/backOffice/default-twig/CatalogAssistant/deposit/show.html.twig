@@ -169,7 +169,7 @@
                             <p data-testid="catalog-assistant-deposit-model-ready">{{ 'The supplier model is ready: nothing to ask.'|trans({}, domain) }}</p>
                         {% endif %}
                         <p class="small text-muted mb-0" data-testid="catalog-assistant-deposit-cost">
-                            {{ 'Cost of the analysis'|trans({}, domain) }} : <span data-testid="catalog-assistant-deposit-cost-value">{{ analysis.cost }}</span> ·
+                            {{ 'Cost of the analysis'|trans({}, domain) }} : <span data-testid="catalog-assistant-deposit-cost-value">{{ analysis.cost|catalog_assistant_cost }}</span> ·
                             {{ 'AI calls'|trans({}, domain) }} : <span data-testid="catalog-assistant-deposit-requests-value">{{ analysis.requests }}</span>
                         </p>
                     </div>

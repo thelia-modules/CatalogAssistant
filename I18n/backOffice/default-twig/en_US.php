@@ -468,4 +468,9 @@ return [
     '%field% (%locale%)' => '%field% (%locale%)',
     '%field% "%name%" (%locale%)' => '%field% "%name%" (%locale%)',
     'These files are already being deposited: wait a moment, or reload the page to send them again' => 'These files are already being deposited: wait a moment, or reload the page to send them again',
+    'The catalog keeps the weight in kilograms, and these columns give another unit without a rule that converts it:' => 'The catalog keeps the weight in kilograms, and these columns give another unit without a rule that converts it:',
+    'Column "%column%": the header gives the unit "%unit%", the weight will be written in kg as it stands.' => 'Column "%column%": the header gives the unit "%unit%", the weight will be written in kg as it stands.',
+    'Now: %value%' => 'Now: %value%',
+    'If this is the weight, it is converted from %unit% to kg, the unit of the weight in the catalog' => 'If this is the weight, it is converted from %unit% to kg, the unit of the weight in the catalog',
+    'File "%file%": 1 line of labels under the header was left out (line %line%, "%key%").' => 'File "%file%": 1 line of labels under the header was left out (line %line%, "%key%").',
 ];

@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Analysis;
 
+use CatalogAssistant\Profile\WeightUnit;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
 use CsvImporter\Mapping\CatalogField;
 
@@ -30,6 +31,10 @@ use CsvImporter\Mapping\CatalogField;
  */
 final readonly class AnswerApplier
 {
+    public function __construct(private WeightUnit $weightUnit = new WeightUnit())
+    {
+    }
+
     /**
      * The model with every proposal answered the way it was proposed, columns first, then rules, grouping, lines to leave
      * out, then the categories and values.
@@ -84,7 +89,7 @@ final readonly class AnswerApplier
         if ('ignore' === $field) {
             unset($columns[$header]);
 
-            return $model->withChanges(['profile' => [...$profile, 'columns' => $columns]]);
+            return $model->withChanges(['profile' => $this->withWeightConversion([...$profile, 'columns' => $columns], $proposal, false)]);
         }
 
         $catalogField = CatalogField::tryFrom($field) ?? throw new InvalidAnswer('The target of a column is a field of the catalogue, or "ignore".');
@@ -115,7 +120,38 @@ final readonly class AnswerApplier
 
         $columns[$header] = $target;
 
-        return $model->withChanges(['profile' => [...$profile, 'columns' => $columns]]);
+        return $model->withChanges(['profile' => $this->withWeightConversion([...$profile, 'columns' => $columns], $proposal, CatalogField::Weight === $catalogField)]);
+    }
+
+    /**
+     * The conversion of a weight to kilograms belongs to the answer "weight" of the question of the column: it is written when
+     * the column becomes the weight, and taken away when the column becomes anything else, so it never outlives the answer.
+     * Only the rule the analysis offered is concerned: a rule the merchant or the AI wrote is left alone.
+     *
+     * @param array<string, mixed> $profile
+     *
+     * @return array<string, mixed>
+     */
+    private function withWeightConversion(array $profile, Proposal $proposal, bool $isWeight): array
+    {
+        $unit = $proposal->details['weightUnit'] ?? null;
+        $rule = \is_string($unit) && null !== $proposal->column ? $this->weightUnit->ruleFor($proposal->column, $unit) : null;
+
+        if (null === $rule) {
+            return $profile;
+        }
+
+        $rules = $profile['rules'] ?? [];
+
+        if ($isWeight) {
+            if (!$this->weightUnit->isConverted((string) $proposal->column, $rules)) {
+                $rules[] = $rule;
+            }
+        } else {
+            $rules = array_values(array_filter($rules, static fn (array $existing): bool => $existing !== $rule));
+        }
+
+        return [...$profile, 'rules' => $rules];
     }
 
     /**

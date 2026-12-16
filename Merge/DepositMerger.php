@@ -150,6 +150,7 @@ final readonly class DepositMerger
         $seen = [];
         $repeated = 0;
         $repeatedExamples = [];
+        $firstLine = true;
 
         foreach ($reader->rows() as $row) {
             ++$report->rowsRead;
@@ -159,6 +160,17 @@ final readonly class DepositMerger
                 $report->addProblem(\sprintf('%s line %d: %s', $source->label(), $row->lineNumber, $this->describe($row)));
 
                 continue;
+            }
+
+            if ($firstLine && !$long) {
+                $firstLine = false;
+
+                if (1 === $definition->headerLines && $this->isLabelLine($row->cells, $definition->key)) {
+                    ++$report->rowsOfLabels;
+                    $report->addLabelLine($source->label(), $row->lineNumber, $row->cells[$definition->key]);
+
+                    continue;
+                }
             }
 
             $key = $row->cells[$definition->key] ?? '';
@@ -242,6 +254,33 @@ final readonly class DepositMerger
         foreach ($featureCells as $name => $cells) {
             $report->addFeatureCells((string) $name, $owners[(string) $name]->label(), $source->label(), $renamed[(string) $name], $cells);
         }
+    }
+
+    /**
+     * The line under the header that names what each column holds, "(article code)" under the reference, "(text)" under the
+     * others. It belongs to the header of the file, not to the articles. The header of two lines is not the way to read it:
+     * the columns would be named after the labels ("Reference (article code)") and the profile of the model would not find
+     * them. Left out only when nothing in it can be an article: the reference cell is filled, every filled cell is a text
+     * between brackets, and no cell holds a digit (a reference, a quantity, a price or a weight always has one). The caller
+     * asks it of the first line under a header of one line only, and the merge says which line it left out.
+     *
+     * @param array<string, string> $cells
+     */
+    private function isLabelLine(array $cells, string $key): bool
+    {
+        if ('' === trim($cells[$key] ?? '')) {
+            return false;
+        }
+
+        foreach ($cells as $value) {
+            $value = trim($value);
+
+            if ('' !== $value && (1 !== preg_match('/^\(.+\)$/u', $value) || 1 === preg_match('/\d/u', $value))) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

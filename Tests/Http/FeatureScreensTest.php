@@ -71,6 +71,13 @@ final class FeatureScreensTest extends DepositScreenTestCase
         self::assertResponseIsSuccessful();
         self::assertCount(1, $page->filter('[data-testid="catalog-assistant-features-prepare-form"]'));
         self::assertCount(1, $page->filter('[data-testid="catalog-assistant-features-none"]'));
+        $languages = $page->filter('[data-testid="catalog-assistant-features-locales"] label');
+        self::assertGreaterThan(0, $languages->count(), 'the languages the proposal can be translated into are offered');
+
+        foreach ($languages as $label) {
+            self::assertDoesNotMatchRegularExpression('/^[a-z]{2}_[A-Z]{2}$/', trim($label->textContent), 'a language is named, not coded');
+        }
+
         self::assertSame([], $this->gateway->script->requests);
         self::assertStringContainsString('no-store', (string) $this->client->getResponse()->headers->get('Cache-Control'));
 

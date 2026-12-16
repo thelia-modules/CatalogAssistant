@@ -19,6 +19,7 @@ use CatalogAssistant\Analysis\Run\AnalysisProgress;
 use CatalogAssistant\Deposit\Deposit;
 use CatalogAssistant\Merge\CollisionStore;
 use CatalogAssistant\Model\AnalysisRunQuery;
+use CatalogAssistant\Profile\WeightUnit;
 use CatalogAssistant\Recognition\DepositFile;
 use CatalogAssistant\Recognition\SupplierRecognizer;
 use CatalogAssistant\Supplier\SupplierModelRepository;
@@ -48,6 +49,7 @@ final readonly class DepositPresenter
         private AnalysisLauncher $analyses,
         private ImportJobRepository $jobs,
         private CollisionStore $collisions,
+        private WeightUnit $weightUnit,
     ) {
     }
 
@@ -73,6 +75,8 @@ final readonly class DepositPresenter
             'import_job' => $import,
             'merge_collisions' => null === $model ? [] : array_map(static fn ($collision): array => $collision->toArray(), $this->collisions->recall($model, $deposit->paths())),
             'merge_repeated_references' => null === $model ? [] : array_map(static fn ($references): array => $references->toArray(), $this->collisions->recallRepeatedReferences($model, $deposit->paths())),
+            'merge_label_lines' => null === $model ? [] : array_map(static fn ($labels): array => $labels->toArray(), $this->collisions->recallLabelLines($model, $deposit->paths())),
+            'weight_units' => null === $model ? [] : $this->weightUnit->unconverted($model),
             'import_open' => null === $import || 'failed' === $import['status'],
             'refresh_seconds' => self::REFRESH_SECONDS,
             'refresh_round' => $moving && $round < self::MAX_REFRESH_ROUNDS ? $round + 1 : null,

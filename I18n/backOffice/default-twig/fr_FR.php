@@ -468,4 +468,9 @@ return [
     '%field% (%locale%)' => '%field% (%locale%)',
     '%field% "%name%" (%locale%)' => '%field% « %name% » (%locale%)',
     'These files are already being deposited: wait a moment, or reload the page to send them again' => 'Ces fichiers sont déjà en cours de dépôt : patientez un instant, ou rechargez la page pour les envoyer à nouveau.',
+    'The catalog keeps the weight in kilograms, and these columns give another unit without a rule that converts it:' => 'Le catalogue garde le poids en kilogrammes, et ces colonnes donnent une autre unité sans règle qui la convertit :',
+    'Column "%column%": the header gives the unit "%unit%", the weight will be written in kg as it stands.' => 'Colonne « %column% » : l\'en-tête donne l\'unité « %unit% », le poids sera écrit en kg tel quel.',
+    'Now: %value%' => 'Actuellement : %value%',
+    'If this is the weight, it is converted from %unit% to kg, the unit of the weight in the catalog' => 'Si c\'est le poids, il est converti de %unit% en kg, l\'unité du poids dans le catalogue',
+    'File "%file%": 1 line of labels under the header was left out (line %line%, "%key%").' => 'Fichier « %file% » : 1 ligne de libellés sous l\'en-tête a été écartée (ligne %line%, « %key% »).',
 ];

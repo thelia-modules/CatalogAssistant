@@ -27,7 +27,7 @@
         <div class="card mb-4" data-testid="catalog-assistant-writing-estimate-card">
             <div class="card-header">{{ 'Languages and estimate'|trans({}, domain) }}</div>
             <div class="card-body">
-                <p class="text-muted">{{ 'The texts are written in the default language of the shop (%locale%). Tick the other languages they are translated into.'|trans({'%locale%': default_locale}, domain) }}</p>
+                <p class="text-muted">{{ 'The texts are written in the default language of the shop (%locale%). Tick the other languages they are translated into.'|trans({'%locale%': default_locale|catalog_assistant_language}, domain) }}</p>
 
                 <form method="get" action="{{ path('catalogassistant.writing.show', {id: model.id}) }}" class="mb-3" data-testid="catalog-assistant-writing-languages-form">
                     {% if choosable_locales is empty %}
@@ -37,7 +37,7 @@
                             {% for locale in choosable_locales %}
                                 <div class="form-check">
                                     <input class="form-check-input" type="checkbox" name="locales[]" value="{{ locale }}" id="catalog-assistant-writing-locale-{{ locale }}"{{ locale in chosen_locales ? ' checked' : '' }} data-testid="catalog-assistant-writing-locale-{{ locale }}">
-                                    <label class="form-check-label" for="catalog-assistant-writing-locale-{{ locale }}">{{ locale }}</label>
+                                    <label class="form-check-label" for="catalog-assistant-writing-locale-{{ locale }}">{{ locale|catalog_assistant_language }}</label>
                                 </div>
                             {% endfor %}
                         </div>
@@ -58,7 +58,7 @@
                             <span class="badge text-bg-secondary">{{ 'unknown'|trans({}, domain) }}</span>
                             <span class="text-muted small">{{ 'No call was made yet, and no price is known for the models in use.'|trans({}, domain) }}</span>
                         {% else %}
-                            {{ estimate.cost }}
+                            {{ estimate.cost|catalog_assistant_cost }}
                             {% if estimate.estimated %}<span class="badge text-bg-info" data-testid="catalog-assistant-writing-estimate-flag">{{ 'estimated'|trans({}, domain) }}</span>{% endif %}
                         {% endif %}
                     </dd>
@@ -106,10 +106,10 @@
                         <dt class="col-sm-3">{{ 'Waiting'|trans({}, domain) }}</dt>
                         <dd class="col-sm-9" data-testid="catalog-assistant-writing-pending">{{ progress.pending }}</dd>
                         <dt class="col-sm-3">{{ 'Spent'|trans({}, domain) }}</dt>
-                        <dd class="col-sm-9" data-testid="catalog-assistant-writing-cost">{{ progress.cost }}</dd>
+                        <dd class="col-sm-9" data-testid="catalog-assistant-writing-cost">{{ progress.cost|catalog_assistant_cost }}</dd>
                         {% if progress.locales %}
                             <dt class="col-sm-3">{{ 'Translated into'|trans({}, domain) }}</dt>
-                            <dd class="col-sm-9" data-testid="catalog-assistant-writing-locales">{{ progress.locales|join(', ') }}</dd>
+                            <dd class="col-sm-9" data-testid="catalog-assistant-writing-locales">{% for locale in progress.locales %}{{ locale|catalog_assistant_language }}{{ loop.last ? '' : ', ' }}{% endfor %}</dd>
                         {% endif %}
                     </dl>
                     {% if progress.message %}

@@ -25,8 +25,11 @@ final readonly class FieldLabel
     private const DOMAIN = 'catalogassistant.bo.default-twig';
     private const IMPORTER_DOMAIN = 'csvimporter.bo.default-twig';
 
-    public function __construct(private TranslatorInterface $translator)
+    private LanguageName $languages;
+
+    public function __construct(private TranslatorInterface $translator, ?LanguageName $languages = null)
     {
+        $this->languages = $languages ?? new LanguageName($translator);
     }
 
     public function of(string $field, ?string $name = null, ?string $locale = null): string
@@ -39,7 +42,7 @@ final readonly class FieldLabel
         $label = $this->translator->trans($key, [], self::IMPORTER_DOMAIN);
         $label = $label === $key ? $field : $label;
         $name = null === $name || '' === trim($name) ? null : $name;
-        $locale = null === $locale || '' === $locale ? null : $locale;
+        $locale = null === $locale || '' === $locale ? null : $this->languages->of($locale);
 
         return match (true) {
             null !== $name && null !== $locale => $this->translator->trans('%field% "%name%" (%locale%)', ['%field%' => $label, '%name%' => $name, '%locale%' => $locale], self::DOMAIN),

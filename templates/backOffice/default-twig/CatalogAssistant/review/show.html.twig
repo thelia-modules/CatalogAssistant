@@ -142,21 +142,24 @@
                                                     <summary class="text-primary">{{ 'Correct'|trans({}, domain) }}</summary>
                                                     <div class="d-flex flex-column gap-2 mt-2">
                                                         {% set correct_url = path('catalogassistant.review.correct', {id: model.id, productId: row.productId}) %}
-                                                        <form method="post" action="{{ correct_url }}" class="d-flex gap-1" data-testid="catalog-assistant-review-correct-category-{{ row.productId }}">
+                                                        <form method="post" action="{{ correct_url }}" class="d-flex flex-wrap gap-1" data-testid="catalog-assistant-review-correct-category-{{ row.productId }}">
                                                             <input type="hidden" name="_token" value="{{ assignToken() }}"><input type="hidden" name="field" value="category">
                                                             {{ include('CatalogAssistant/review/_position.html.twig') }}
+                                                            <span class="w-100 small text-muted" data-testid="catalog-assistant-review-current-category">{{ 'Now: %value%'|trans({'%value%': row.categoryId is null ? 'No category'|trans({}, domain) : (row.categoryTitle ?: '#' ~ row.categoryId)}, domain) }}</span>
                                                             <input class="form-control form-control-sm" type="text" inputmode="numeric" name="value" list="catalog-assistant-review-categories" value="{{ row.categoryId }}" placeholder="{{ 'Category'|trans({}, domain) }}" aria-label="{{ 'Category'|trans({}, domain) }}" required>
                                                             <button type="submit" class="btn btn-sm btn-outline-secondary">{{ 'Save'|trans({}, domain) }}</button>
                                                         </form>
-                                                        <form method="post" action="{{ correct_url }}" class="d-flex gap-1" data-testid="catalog-assistant-review-correct-brand-{{ row.productId }}">
+                                                        <form method="post" action="{{ correct_url }}" class="d-flex flex-wrap gap-1" data-testid="catalog-assistant-review-correct-brand-{{ row.productId }}">
                                                             <input type="hidden" name="_token" value="{{ assignToken() }}"><input type="hidden" name="field" value="brand">
                                                             {{ include('CatalogAssistant/review/_position.html.twig') }}
+                                                            <span class="w-100 small text-muted" data-testid="catalog-assistant-review-current-brand">{{ 'Now: %value%'|trans({'%value%': row.brandId is null ? 'None'|trans({}, domain) : (row.brandTitle ?: '#' ~ row.brandId)}, domain) }}</span>
                                                             <input class="form-control form-control-sm" type="text" inputmode="numeric" name="value" list="catalog-assistant-review-brands" value="{{ row.brandId }}" placeholder="{{ 'Brand'|trans({}, domain) }}" aria-label="{{ 'Brand (empty to remove it)'|trans({}, domain) }}">
                                                             <button type="submit" class="btn btn-sm btn-outline-secondary">{{ 'Save'|trans({}, domain) }}</button>
                                                         </form>
                                                         <form method="post" action="{{ correct_url }}" data-testid="catalog-assistant-review-correct-template-{{ row.productId }}">
                                                             <input type="hidden" name="_token" value="{{ assignToken() }}"><input type="hidden" name="field" value="template">
                                                             {{ include('CatalogAssistant/review/_position.html.twig') }}
+                                                            <div class="small text-muted mb-1" data-testid="catalog-assistant-review-current-template">{{ 'Now: %value%'|trans({'%value%': row.templateId == 0 ? 'No template'|trans({}, domain) : (current.title ?: '#' ~ row.templateId)}, domain) }}</div>
                                                             <div class="d-flex gap-1">
                                                                 <input class="form-control form-control-sm" type="text" inputmode="numeric" name="value" list="catalog-assistant-review-templates" value="{{ row.templateId ?: '' }}" placeholder="{{ 'Template'|trans({}, domain) }}" aria-label="{{ 'Template (empty to remove it)'|trans({}, domain) }}">
                                                                 <button type="submit" class="btn btn-sm btn-outline-secondary">{{ 'Save'|trans({}, domain) }}</button>

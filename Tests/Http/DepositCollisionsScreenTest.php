@@ -125,4 +125,34 @@ final class DepositCollisionsScreenTest extends DepositScreenTestCase
 
         self::assertCount(0, $this->get('/admin/catalog-assistant/deposit/'.$id)->filter('[data-testid="catalog-assistant-deposit-repeated-references"]'));
     }
+
+    public function testTheSimulationPageSaysWhichLineOfLabelsWasLeftOut(): void
+    {
+        $this->loginAs($this->factory->admin());
+        $model = $this->savedModel();
+        $labels = "(code article);(texte);(texte);(texte);(prix);(nombre);(g);(ean);(texte);(texte);(texte)\n";
+        $tariff = preg_replace('/\n/', "\n".$labels, self::TARIFF, 1);
+        $id = $this->depositFiles(['acme_tarif_2026.csv' => $tariff, 'acme_caracteristiques_2026.csv' => self::FEATURES_WITHOUT_COLLISION], (string) $model->id);
+
+        self::assertCount(0, $this->get('/admin/catalog-assistant/deposit/'.$id)->filter('[data-testid="catalog-assistant-deposit-label-lines"]'), 'nothing is merged yet');
+
+        $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $this->token()]);
+        $lines = $this->get('/admin/catalog-assistant/deposit/'.$id)->filter('[data-testid="catalog-assistant-deposit-label-line"]');
+
+        self::assertCount(1, $lines);
+        self::assertSame('acme_tarif_2026.csv', $lines->attr('data-file'));
+        self::assertStringContainsString('1 line of labels under the header was left out', $lines->text());
+        self::assertStringContainsString('line 2', $lines->text());
+        self::assertStringContainsString('(code article)', $lines->text());
+    }
+
+    public function testNoLineOfLabelsIsAnnouncedWhenNoneWasLeftOut(): void
+    {
+        $this->loginAs($this->factory->admin());
+        $model = $this->savedModel();
+        $id = $this->depositFiles(['acme_tarif_2026.csv' => self::TARIFF, 'acme_caracteristiques_2026.csv' => self::FEATURES_WITHOUT_COLLISION], (string) $model->id);
+        $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $this->token()]);
+
+        self::assertCount(0, $this->get('/admin/catalog-assistant/deposit/'.$id)->filter('[data-testid="catalog-assistant-deposit-label-lines"]'));
+    }
 }

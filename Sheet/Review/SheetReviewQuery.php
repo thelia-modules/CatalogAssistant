@@ -66,7 +66,7 @@ final readonly class SheetReviewQuery
         $tabs = [];
 
         foreach ($counts as $templateId => [$count, $toReview]) {
-            $tabs[] = new TemplateTab($templateId, 0 === $templateId ? '' : ($titles[$templateId] ?? (string) $templateId), $count, $toReview);
+            $tabs[] = new TemplateTab($templateId, 0 === $templateId ? '' : (self::firstFilled($titles[$templateId] ?? null) ?? (string) $templateId), $count, $toReview);
         }
 
         usort($tabs, static function (TemplateTab $left, TemplateTab $right): int {
@@ -99,7 +99,8 @@ final readonly class SheetReviewQuery
 
         $sheets = $this->fetch(
             'SELECT s.`product_id`, s.`state`, s.`reasons`, p.`ref`, p.`visible`, p.`template_id`, p.`brand_id`, pc.`category_id`,'
-            .' bi.`title` AS `brand_title`, bd.`title` AS `brand_default_title`'
+            .' bi.`title` AS `brand_title`, bd.`title` AS `brand_default_title`,'
+            .' (SELECT ba.`title` FROM `brand_i18n` ba WHERE ba.`id` = p.`brand_id` AND ba.`title` <> \'\' ORDER BY ba.`locale` LIMIT 1) AS `brand_any_title`'
             .$from
             .' LEFT JOIN `product_category` pc ON pc.`product_id` = p.`id` AND pc.`default_category` = 1'
             .' LEFT JOIN `brand_i18n` bi ON bi.`id` = p.`brand_id` AND bi.`locale` = ?'
@@ -121,7 +122,7 @@ final readonly class SheetReviewQuery
         $writingReasons = $this->writingReasons($productIds);
         $variants = $this->variantCounts($productIds);
         $categoryIds = array_values(array_unique(array_map(static fn (array $sheet): int => (int) $sheet['category_id'], array_filter($unique, static fn (array $sheet): bool => null !== $sheet['category_id']))));
-        $categories = [] === $categoryIds ? [] : $this->categoryPaths($categoryIds, $locales, $filter->locale, $default);
+        $categories = [] === $categoryIds ? [] : $this->categoryPaths($categoryIds, $filter->locale, $default);
 
         $rows = [];
 
@@ -145,7 +146,7 @@ final readonly class SheetReviewQuery
                 $categoryId,
                 null === $categoryId ? '' : ($categories[$categoryId] ?? ''),
                 $brandId,
-                (string) (self::firstFilled($sheet['brand_title'], $sheet['brand_default_title']) ?? ''),
+                (string) (self::firstFilled($sheet['brand_title'], $sheet['brand_default_title'], $sheet['brand_any_title']) ?? ''),
                 (int) $sheet['template_id'],
                 $features[$productId] ?? [],
                 SheetStatus::from((string) $sheet['state']),
@@ -174,7 +175,7 @@ final readonly class SheetReviewQuery
 
         $default = $this->languages->defaultLocale();
 
-        return $this->categoryPaths($categoryIds, array_values(array_unique([$locale, $default])), $locale, $default);
+        return $this->categoryPaths($categoryIds, $locale, $default);
     }
 
     /**
@@ -188,13 +189,13 @@ final readonly class SheetReviewQuery
         $titles = [];
 
         foreach ($this->fetch(
-            'SELECT `id`, `locale`, `name` FROM `template_i18n` WHERE `locale` IN (?, ?) AND `id` IN ('.ReviewScope::placeholders($templateIds).')',
-            [$locale, $default, ...$templateIds],
+            'SELECT `id`, `locale`, `name` FROM `template_i18n` WHERE `id` IN ('.ReviewScope::placeholders($templateIds).') ORDER BY `locale`',
+            $templateIds,
         ) as $row) {
             $titles[(int) $row['id']][(string) $row['locale']] = (string) $row['name'];
         }
 
-        return array_map(static fn (array $byLocale): string => self::firstFilled($byLocale[$locale] ?? null, $byLocale[$default] ?? null) ?? '', $titles);
+        return array_map(static fn (array $byLocale): string => self::firstFilled($byLocale[$locale] ?? null, $byLocale[$default] ?? null, ...array_values($byLocale)) ?? '', $titles);
     }
 
     /**
@@ -317,12 +318,11 @@ final readonly class SheetReviewQuery
      * The path of each category, from the top of the tree: "Parent > Child". One recursive query reads the ancestors of
      * all the categories of the page.
      *
-     * @param list<int>    $categoryIds
-     * @param list<string> $locales
+     * @param list<int> $categoryIds
      *
      * @return array<int, string>
      */
-    private function categoryPaths(array $categoryIds, array $locales, string $locale, string $default): array
+    private function categoryPaths(array $categoryIds, string $locale, string $default): array
     {
         $chains = [];
 
@@ -332,8 +332,8 @@ final readonly class SheetReviewQuery
             .' UNION ALL'
             .' SELECT `chain`.`leaf`, c.`id`, c.`parent`, `chain`.`depth` + 1 FROM `category` c INNER JOIN `chain` ON c.`id` = `chain`.`parent` WHERE `chain`.`depth` < '.self::MAXIMUM_CATEGORY_DEPTH
             .') SELECT `chain`.`leaf`, `chain`.`id`, `chain`.`depth`, ci.`locale`, ci.`title`'
-            .' FROM `chain` LEFT JOIN `category_i18n` ci ON ci.`id` = `chain`.`id` AND ci.`locale` IN ('.ReviewScope::placeholders($locales).')',
-            [...$categoryIds, ...$locales],
+            .' FROM `chain` LEFT JOIN `category_i18n` ci ON ci.`id` = `chain`.`id` ORDER BY ci.`locale`',
+            $categoryIds,
         ) as $row) {
             $link = &$chains[(int) $row['leaf']][(int) $row['depth']];
             $link['id'] = (int) $row['id'];
@@ -346,7 +346,7 @@ final readonly class SheetReviewQuery
         foreach ($chains as $leaf => $links) {
             krsort($links);
             $paths[$leaf] = implode(self::CATEGORY_PATH_SEPARATOR, array_map(
-                static fn (array $link): string => (string) (self::firstFilled($link['titles'][$locale] ?? null, $link['titles'][$default] ?? null) ?? ''),
+                static fn (array $link): string => (string) (self::firstFilled($link['titles'][$locale] ?? null, $link['titles'][$default] ?? null, ...array_values($link['titles'] ?? [])) ?? '#'.$link['id']),
                 $links,
             ));
         }

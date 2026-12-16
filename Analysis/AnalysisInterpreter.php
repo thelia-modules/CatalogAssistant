@@ -16,6 +16,7 @@ namespace CatalogAssistant\Analysis;
 
 use CatalogAssistant\Profile\ProfileGenerator;
 use CatalogAssistant\Profile\ProfileProblem;
+use CatalogAssistant\Profile\WeightUnit;
 use CatalogAssistant\Supplier\FileDefinition;
 use CatalogAssistant\Supplier\FileLayout;
 use CatalogAssistant\Supplier\InvalidSupplierModel;
@@ -40,6 +41,7 @@ final readonly class AnalysisInterpreter
         private RuleSetFactory $rules,
         private ProfileGenerator $profiles,
         private AnswerApplier $applier,
+        private WeightUnit $weightUnit = new WeightUnit(),
     ) {
     }
 
@@ -81,6 +83,9 @@ final readonly class AnalysisInterpreter
         array_push($proposals, ...$ruleProposals);
 
         $sampleRows = $this->sampleRows($main, $definitions[0], $joinKey);
+
+        $proposals = $this->withWeightUnits($proposals, $acceptedRules, $sampleRows, $decimal);
+
         $this->checkRulesOnSample($acceptedRules, $sampleRows, $decimal, $errors);
 
         $grouping = $this->grouping($data['grouping'] ?? null, $work, $produced, $acceptedRules, $sampleRows, $decimal, $rowsOfMain, $errors);
@@ -411,6 +416,39 @@ final readonly class AnalysisInterpreter
         }
 
         return [$proposals, $accepted, $produced];
+    }
+
+    /**
+     * Marks the column proposed as the weight whose header gives another unit than the kilogram, and that no rule converts yet:
+     * the answer "weight" to that question carries the conversion, and only that answer (see AnswerApplier). A conversion
+     * that fails on the sample is not offered.
+     *
+     * @param list<Proposal>              $proposals
+     * @param list<array<string, mixed>>  $rules
+     * @param list<array<string, string>> $sampleRows
+     *
+     * @return list<Proposal>
+     */
+    private function withWeightUnits(array $proposals, array $rules, array $sampleRows, ?string $decimal): array
+    {
+        return array_map(function (Proposal $proposal) use ($rules, $sampleRows, $decimal): Proposal {
+            if (ProposalKind::Column !== $proposal->kind || 'weight' !== ($proposal->answer['field'] ?? null) || null === $proposal->column) {
+                return $proposal;
+            }
+
+            $unit = $this->weightUnit->of($proposal->column);
+            $rule = null === $unit ? null : $this->weightUnit->ruleFor($proposal->column, $unit);
+
+            if (null === $unit || null === $rule || $this->weightUnit->isConverted($proposal->column, $rules)) {
+                return $proposal;
+            }
+
+            if ([] !== $sampleRows && [] !== $this->rules->fromArray([...$rules, $rule])->trySample($sampleRows, $decimal)) {
+                return $proposal;
+            }
+
+            return new Proposal($proposal->kind, $proposal->subject, $proposal->column, $proposal->parameters, $proposal->answer, $proposal->choices, $proposal->certainty, $proposal->reason, $proposal->rows, $proposal->creates, [...$proposal->details, 'weightUnit' => $unit]);
+        }, $proposals);
     }
 
     /**

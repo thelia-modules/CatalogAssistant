@@ -257,6 +257,41 @@ final class ReviewScreenTest extends WebIntegrationTestCase
         self::assertCount(1, $page->filter(\sprintf('datalist#catalog-assistant-review-templates option[value="%d"]', $template)));
     }
 
+    public function testTheCorrectionFormSaysWhatCategoryBrandAndTemplateTheSheetHasNowNotOnlyTheirIdentifiers(): void
+    {
+        $model = $this->supplierModel('Review names');
+        $helmets = $this->newCategory('Casques');
+        $jet = $this->newCategory('Jet', $helmets);
+        $brand = $this->newBrand('Marque A');
+        $template = $this->newTemplate('Gabarit casque');
+        $named = $this->sheet($model, 'NM-1', SheetStatus::ToReview, ['templateId' => $template, 'title' => 'Casque', 'categoryId' => $jet, 'brandId' => $brand]);
+        $other = $this->newCategory('Helmets', 0, 'en_US');
+        $otherBrand = $this->newBrand('Acme', 'en_US');
+        $otherTemplate = $this->newTemplate('Helmet template', 'en_US');
+        $foreign = $this->sheet($model, 'NM-2', SheetStatus::ToReview, ['templateId' => $otherTemplate, 'title' => 'Helmet', 'categoryId' => $other, 'brandId' => $otherBrand]);
+        $bare = $this->sheet($model, 'NM-3', SheetStatus::ToReview, ['title' => 'Bare']);
+        $this->loginAs($this->publisher());
+
+        $now = function (int $templateId, int $productId, string $field) use ($model): string {
+            $page = $this->get($this->url($model, ['template' => $templateId]));
+
+            return trim(preg_replace('/\s+/u', ' ', $page->filter(\sprintf('[data-testid="catalog-assistant-review-correct-%s-%d"] [data-testid="catalog-assistant-review-current-%s"]', $field, $productId, $field))->text()) ?? '');
+        };
+
+        self::assertSame('Actuellement : Casques > Jet', $now($template, $named, 'category'));
+        self::assertSame('Actuellement : Marque A', $now($template, $named, 'brand'));
+        self::assertSame('Actuellement : Gabarit casque', $now($template, $named, 'template'));
+        self::assertSame('Actuellement : Helmets', $now($otherTemplate, $foreign, 'category'), 'a title only written in another language is shown');
+        self::assertSame('Actuellement : Acme', $now($otherTemplate, $foreign, 'brand'));
+        self::assertSame('Actuellement : Helmet template', $now($otherTemplate, $foreign, 'template'));
+        self::assertSame('Actuellement : Aucune catégorie', $now(0, $bare, 'category'));
+        self::assertSame('Actuellement : Aucun', $now(0, $bare, 'brand'));
+        self::assertSame('Actuellement : Sans gabarit', $now(0, $bare, 'template'));
+
+        $options = array_column($this->get($this->url($model, ['template' => $otherTemplate]))->filter('datalist#catalog-assistant-review-brands option')->each(static fn (Crawler $option): array => [(string) $option->attr('value'), trim($option->text())]), 1, 0);
+        self::assertSame('Acme', $options[(string) $otherBrand], 'the list of brands names a brand written in another language too');
+    }
+
     public function testEveryFormAndDialogOfTheReviewCarriesTheTabTheStatusAndThePageToComeBackTo(): void
     {
         $model = $this->supplierModel('Review return');

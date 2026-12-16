@@ -24,12 +24,14 @@ use CatalogAssistant\Analysis\Series;
 use CatalogAssistant\Analysis\SeriesRepository;
 use CatalogAssistant\Deposit\Deposit;
 use CatalogAssistant\Deposit\SeriesDeposits;
+use CatalogAssistant\Profile\WeightUnit;
 use CatalogAssistant\Recognition\SupplierRecognizer;
 use CatalogAssistant\Supplier\InvalidSupplierModel;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
 use CatalogAssistant\Supplier\SupplierModelRepository;
 use CsvImporter\Mapping\CatalogField;
 use CsvImporter\Reader\UnreadableFileException;
+use Symfony\Contracts\Translation\TranslatorInterface;
 
 /**
  * What the page of a series shows: the table column of the file, field of the catalog, three values of the file, then the
@@ -47,6 +49,7 @@ final readonly class SeriesPresenter
      */
     public const SAMPLE_ROWS = 200;
 
+    private const DOMAIN = 'catalogassistant.bo.default-twig';
     private const EXAMPLES = 3;
 
     private const OTHER_BUTTONS = 4;
@@ -58,6 +61,7 @@ final readonly class SeriesPresenter
         private FileSampler $sampler,
         private AnalysisLauncher $analyses,
         private FieldLabel $fieldLabels,
+        private TranslatorInterface $translator,
     ) {
     }
 
@@ -238,6 +242,8 @@ final readonly class SeriesPresenter
         $revisable = $series->isOpen() && !$question->isOpen() && $proposal->kind->isRevisable();
         $revised = $revisable && $question->id === $revising;
         $parameters = ProposalKind::Column === $proposal->kind ? [...$proposal->parameters, '%target%' => $this->fieldLabels->ofAnswer($proposal->answer)] : $proposal->parameters;
+        $weightUnit = $proposal->details['weightUnit'] ?? null;
+        $weightNote = ProposalKind::Column === $proposal->kind && \is_string($weightUnit) ? $this->translator->trans(WeightUnit::NOTE, ['%unit%' => $weightUnit], self::DOMAIN) : null;
 
         return [
             'id' => $question->id,
@@ -252,6 +258,7 @@ final readonly class SeriesPresenter
             'above_threshold' => $question->isAcceptableInBlock($threshold),
             'rows' => $proposal->rows,
             'reason' => $proposal->reason,
+            'weight_note' => $weightNote,
             'creates' => $proposal->createsSomething(),
             'answer' => $proposal->answer,
             'prefill' => $revised ? $question->given : $proposal->answer,

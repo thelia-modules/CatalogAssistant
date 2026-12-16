@@ -67,14 +67,29 @@ final class WritingScreenTest extends WebIntegrationTestCase
         $page = $this->get($this->url($model->id));
 
         self::assertResponseIsSuccessful();
-        self::assertSame(['4', '1', '1', '0.008000'], $this->estimateOf($page));
+        self::assertSame(['4', '1', '1', '< 0,01 $'], $this->estimateOf($page));
         self::assertCount(0, $page->filter('[data-testid="catalog-assistant-writing-estimate-flag"]'), 'a measure is not marked as an estimate');
 
         $page = $this->get($this->url($model->id).'?locales[]=de_DE');
 
-        self::assertSame(['4', '2', '2', '0.016000'], $this->estimateOf($page));
+        self::assertSame(['4', '2', '2', '0,02 $'], $this->estimateOf($page));
         self::assertCount(1, $page->filter('input[data-testid="catalog-assistant-writing-locale-de_DE"][checked]'));
         self::assertCount(1, $page->filter('[data-testid="catalog-assistant-writing-launch-form"] input[type="hidden"][name="locales[]"][value="de_DE"]'), 'the launch carries the languages the estimate was made for');
+    }
+
+    public function testTheLanguagesAreNamedAndAnExpenseOfNothingIsASumOfMoney(): void
+    {
+        $model = $this->supplierModel();
+        $this->waitingSheets(2);
+        (new WritingCostRepository())->record($model->id, WritingCostRepository::WRITING, 2, '0.000000');
+        $this->loginAs($this->publisher());
+
+        $page = $this->get($this->url($model->id));
+
+        self::assertSame('0,00 $', $this->estimateOf($page)[3], 'a sum of money with two decimals, not 0.000000');
+        self::assertSame('Allemand', trim($page->filter('label[for="catalog-assistant-writing-locale-de_DE"]')->text()), 'the language is named, not coded');
+        self::assertStringContainsString('(Français)', $page->filter('[data-testid="catalog-assistant-writing-estimate-card"] p.text-muted')->text());
+        self::assertStringNotContainsString('fr_FR', $page->filter('[data-testid="catalog-assistant-writing-estimate-card"]')->text());
     }
 
     public function testWithoutHistoryNorPriceTheExpenseIsUnknown(): void
@@ -99,7 +114,7 @@ final class WritingScreenTest extends WebIntegrationTestCase
 
         $page = $this->get($this->url($model->id));
 
-        self::assertSame(['10', '1', '2', '0.063234'], $this->estimateOf($page));
+        self::assertSame(['10', '1', '2', '0,06 $'], $this->estimateOf($page));
         self::assertCount(1, $page->filter('[data-testid="catalog-assistant-writing-estimate-flag"]'));
         self::assertSame('estimée', trim($page->filter('[data-testid="catalog-assistant-writing-estimate-flag"]')->text()));
     }
@@ -164,9 +179,9 @@ final class WritingScreenTest extends WebIntegrationTestCase
 
         $page = $this->get($this->url($model->id));
 
-        $text = static fn (string $name): string => trim($page->filter('[data-testid="catalog-assistant-writing-'.$name.'"]')->text());
+        $text = static fn (string $name): string => str_replace("\u{a0}", ' ', trim($page->filter('[data-testid="catalog-assistant-writing-'.$name.'"]')->text()));
         self::assertSame('paused', $page->filter('[data-testid="catalog-assistant-writing-status"]')->attr('data-status'));
-        self::assertSame(['5', '2', '1', '2', '0.123000', 'de_DE'], [$text('total'), $text('written'), $text('to-review'), $text('pending'), $text('cost'), $text('locales')]);
+        self::assertSame(['5', '2', '1', '2', '0,12 $', 'Allemand'], [$text('total'), $text('written'), $text('to-review'), $text('pending'), $text('cost'), $text('locales')]);
         self::assertSame('<b>The budget of the usage is spent</b>', $text('message'), 'the message is text, never markup');
         self::assertStringNotContainsString('<b>The budget', (string) $this->client->getResponse()->getContent());
         self::assertCount(1, $page->filter('form[data-testid="catalog-assistant-writing-resume-form"][action$="/admin/catalog-assistant/writing/'.$run->getId().'/resume"]'));
@@ -386,7 +401,11 @@ final class WritingScreenTest extends WebIntegrationTestCase
      */
     private function estimateOf(Crawler $page): array
     {
-        return array_map(static fn (string $name): string => explode(' ', trim($page->filter('[data-testid="catalog-assistant-writing-estimate-'.$name.'"]')->text()))[0], ['sheets', 'languages', 'calls', 'cost']);
+        return array_map(static function (string $name) use ($page): string {
+            $text = str_replace("\u{a0}", ' ', trim($page->filter('[data-testid="catalog-assistant-writing-estimate-'.$name.'"]')->text()));
+
+            return 'cost' === $name && 1 === preg_match('/^(?:< )?\S+ \$/u', $text, $sum) ? $sum[0] : explode(' ', $text)[0];
+        }, ['sheets', 'languages', 'calls', 'cost']);
     }
 
     private function waitingSheets(int $count): void

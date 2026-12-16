@@ -28,3 +28,26 @@
         </ul>
     </div>
 {% endif %}
+{% if merge_label_lines %}
+    <div class="alert alert-info" data-testid="catalog-assistant-deposit-label-lines">
+        <ul class="mb-0">
+            {% for labels in merge_label_lines %}
+                <li data-testid="catalog-assistant-deposit-label-line" data-file="{{ labels.file }}">
+                    {{ 'File "%file%": 1 line of labels under the header was left out (line %line%, "%key%").'|trans({'%file%': labels.file, '%line%': labels.line, '%key%': labels.key}, domain) }}
+                </li>
+            {% endfor %}
+        </ul>
+    </div>
+{% endif %}
+{% if weight_units %}
+    <div class="alert alert-warning" data-testid="catalog-assistant-deposit-weight-units">
+        <p class="mb-2">{{ 'The catalog keeps the weight in kilograms, and these columns give another unit without a rule that converts it:'|trans({}, domain) }}</p>
+        <ul class="mb-0">
+            {% for weight in weight_units %}
+                <li data-testid="catalog-assistant-deposit-weight-unit" data-column="{{ weight.column }}">
+                    {{ 'Column "%column%": the header gives the unit "%unit%", the weight will be written in kg as it stands.'|trans({'%column%': weight.column, '%unit%': weight.unit}, domain) }}
+                </li>
+            {% endfor %}
+        </ul>
+    </div>
+{% endif %}
