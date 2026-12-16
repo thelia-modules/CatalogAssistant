@@ -66,12 +66,23 @@ final class DepositFilesScreensTest extends DepositScreenTestCase
         self::assertCount(1, $page->filter('form[data-testid="catalog-assistant-deposit-add-form"] input[name="_token"]'));
         self::assertCount(1, $page->filter('input[type="file"][multiple][name="files[]"][data-testid="catalog-assistant-deposit-add-input"]'));
         self::assertSame((string) ((int) \ini_get('max_file_uploads') ?: 20), $page->filter('[data-testid="catalog-assistant-deposit-add-input"]')->attr('data-max-per-send'));
-        self::assertStringContainsString('100 files', $page->filter('[data-testid="catalog-assistant-deposit-add-help"]')->text());
-        self::assertStringContainsString('2048 MB', $page->filter('[data-testid="catalog-assistant-deposit-add-help"]')->text());
+        self::assertStringContainsString('100 files', $page->filter('form[data-testid="catalog-assistant-deposit-add-form"]')->text());
+        self::assertStringContainsString('2048 MB', $page->filter('form[data-testid="catalog-assistant-deposit-add-form"]')->text());
+        self::assertStringContainsString('in one send', $page->filter('[data-testid="catalog-assistant-deposit-add-help"]')->text());
         self::assertCount(2, $page->filter('button[data-bs-toggle="modal"][data-testid^="catalog-assistant-deposit-file-remove-"]'));
         self::assertCount(2, $page->filter('form[data-testid$="-dialog-form"][action*="/deposit/'.$id.'/files/"][action$="/delete"]'));
         self::assertSame(2, $page->filter('form[data-testid$="-dialog-form"] input[name="sha256"]')->count());
         self::assertCount(0, $page->filter('[data-testid="catalog-assistant-deposit-files-fixed"]'));
+    }
+
+    public function testTheCeilingsOfADepositAreSaidOnceOnTheAddFormEvenWithoutScript(): void
+    {
+        $this->loginAs($this->factory->admin());
+        $id = $this->twoFiles();
+        $form = $this->get('/admin/catalog-assistant/deposit/'.$id)->filter('form[data-testid="catalog-assistant-deposit-add-form"]');
+
+        self::assertSame(1, substr_count($form->text(), 'together at most'), 'with the legacy help shown (no script), the sentence is not said twice');
+        self::assertStringNotContainsString('together at most', $form->filter('[data-testid="catalog-assistant-deposit-add-help"]')->text());
     }
 
     public function testASingleFileHasNoRemovalButton(): void
@@ -234,7 +245,7 @@ final class DepositFilesScreensTest extends DepositScreenTestCase
             self::assertResponseRedirects();
             $flash = $this->flashes();
 
-            self::assertStringContainsString('error: The files sent together are larger than the server accepts ('.\ini_get('post_max_size').'): send fewer files at a time', $flash, $uri);
+            self::assertMatchesRegularExpression('/error: The files sent together are larger than the server accepts \(\d+(\.\d+)? [KMG]?B\): send fewer files at a time/', $flash, $uri);
             self::assertStringNotContainsString('security token', $flash, $uri);
         }
     }
@@ -246,6 +257,6 @@ final class DepositFilesScreensTest extends DepositScreenTestCase
 
         self::assertStringContainsString('From 1 to 100 files', $page->filter('[data-testid="catalog-assistant-deposit-form"]')->text());
         self::assertSame((string) ((int) \ini_get('max_file_uploads') ?: 20), $page->filter('[data-testid="catalog-assistant-deposit-send-help"]')->attr('data-max-per-send'));
-        self::assertStringContainsString(\ini_get('post_max_size'), $page->filter('[data-testid="catalog-assistant-deposit-send-help"]')->text());
+        self::assertMatchesRegularExpression('/\d+(\.\d+)? MB in one send/', $page->filter('[data-testid="catalog-assistant-deposit-send-help"]')->text());
     }
 }

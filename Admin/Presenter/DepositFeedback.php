@@ -69,7 +69,13 @@ final readonly class DepositFeedback
         $session = $request->hasSession() ? $request->getSession() : null;
 
         if ($session instanceof FlashBagAwareSessionInterface) {
-            $session->getFlashBag()->add($type, $this->translator->trans($message, $parameters, $domain));
+            $text = $this->translator->trans($message, $parameters, $domain);
+
+            // A form sent twice (a double click, a slow answer) writes twice before the first redirect is read: the
+            // same sentence is shown once.
+            if (!\in_array($text, $session->getFlashBag()->peek($type), true)) {
+                $session->getFlashBag()->add($type, $text);
+            }
         }
     }
 

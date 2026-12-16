@@ -14,10 +14,13 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Controller\Admin;
 
+use CatalogAssistant\Admin\DropZoneLimits;
 use CatalogAssistant\Admin\Presenter\DepositFeedback;
 use CatalogAssistant\Admin\Presenter\DepositPresenter;
 use CatalogAssistant\Admin\ScreenAccess;
 use CatalogAssistant\Admin\ScreenRenderer;
+use CatalogAssistant\Admin\SizeFormatter;
+use CatalogAssistant\Admin\SubmissionLedger;
 use CatalogAssistant\Analysis\Run\AnalysisLauncher;
 use CatalogAssistant\Analysis\Run\AnalysisRefused;
 use CatalogAssistant\Analysis\Run\AnalysisRunner;
@@ -31,6 +34,7 @@ use CatalogAssistant\Supplier\SupplierModelRepository;
 use CsvImporter\Admin\UploadRefused;
 use CsvImporter\Reader\UnreadableFileException;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
+use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -58,6 +62,9 @@ final readonly class DepositController
         private SupplierModelRepository $models,
         private AnalysisLauncher $analyses,
         private DepositImport $imports,
+        private DropZoneLimits $limits,
+        private SizeFormatter $sizes,
+        private SubmissionLedger $submissions,
     ) {
     }
 
@@ -72,12 +79,9 @@ final readonly class DepositController
             'models' => $this->models->all(),
             'can_create' => $this->access->can(AccessManager::CREATE),
             'max_files' => DepositStore::MAX_FILES,
-            'max_per_send' => $this->filesPerSend(),
-            'post_max_size' => $this->postMaxSize(),
-            'max_file_megabytes' => DepositStore::MAX_FILE_BYTES / 1024 / 1024,
-            'max_deposit_megabytes' => DepositStore::MAX_DEPOSIT_BYTES / 1024 / 1024,
             'max_name_length' => DepositStore::MAX_MODEL_NAME_LENGTH,
-        ]);
+            'submission' => $this->submissions->issue(),
+        ] + $this->limitsForTheTemplate());
     }
 
     #[Route('/admin/catalog-assistant/deposit', name: 'catalogassistant.deposit.create', methods: ['POST'])]
@@ -88,11 +92,18 @@ final readonly class DepositController
         }
 
         if ($this->sendIsTooLarge($request)) {
-            return $this->feedback->back($request, 'catalogassistant.deposit.new', [], 'The files sent together are larger than the server accepts (%limit%): send fewer files at a time', ['%limit%' => $this->postMaxSize()]);
+            return $this->refused($request, 'catalogassistant.deposit.new', [], 'The files sent together are larger than the server accepts (%limit%): send fewer files at a time', ['%limit%' => $this->sizes->format($this->limits->postMaxBytes())], Response::HTTP_REQUEST_ENTITY_TOO_LARGE);
         }
 
         if (!$this->feedback->tokenIsValid($request)) {
-            return $this->feedback->back($request, 'catalogassistant.deposit.new', [], 'The security token is not valid: reload the page and try again');
+            return $this->refused($request, 'catalogassistant.deposit.new', [], 'The security token is not valid: reload the page and try again', [], Response::HTTP_FORBIDDEN);
+        }
+
+        $submission = (string) $request->request->get('submission', '');
+
+        // The same form sent twice (a double click without script) leads to the deposit the first send made
+        if (!$this->wantsJson($request) && null !== ($made = $this->submissions->depositOf($request, $submission)) && $this->deposits->find($made) instanceof Deposit) {
+            return new RedirectResponse($this->urls->generate('catalogassistant.deposit.show', ['id' => $made]));
         }
 
         $supplier = (string) $request->request->get('supplier', '');
@@ -100,16 +111,35 @@ final readonly class DepositController
         $name = 'new' === $supplier ? trim((string) $request->request->get('model_name', '')) : null;
 
         if (null === $modelId && null === $name) {
-            return $this->feedback->back($request, 'catalogassistant.deposit.new', [], 'Choose a known supplier or give the name of a new one');
+            return $this->refused($request, 'catalogassistant.deposit.new', [], 'Choose a known supplier or give the name of a new one');
+        }
+
+        $guarded = !$this->wantsJson($request);
+
+        if ($guarded && !$this->submissions->reserve($request, $submission)) {
+            return $this->refused($request, 'catalogassistant.deposit.new', [], 'These files are already being deposited: wait a moment, or reload the page to send them again', [], Response::HTTP_CONFLICT);
         }
 
         try {
             $deposit = $this->store->store($this->uploadedFiles($request), $modelId, $name, $this->access->adminId());
         } catch (DepositRefused $refused) {
-            return $this->feedback->back($request, 'catalogassistant.deposit.new', [], $refused->getMessage(), $refused->parameters);
+            $this->giveBack($request, $submission, $guarded);
+
+            return $this->refused($request, 'catalogassistant.deposit.new', [], $refused->getMessage(), $refused->parameters);
+        } catch (\Throwable $failure) {
+            $this->giveBack($request, $submission, $guarded);
+
+            throw $failure;
         }
 
+        $this->submissions->remember($request, $submission, $deposit->id);
         $this->access->log(AccessManager::CREATE, \sprintf('Catalog assistant: %d file(s) deposited', \count($deposit->files)), $deposit->id);
+
+        if ($this->wantsJson($request)) {
+            $this->flashWhenTheLastPacket($request, 'The files are deposited');
+
+            return $this->accepted($deposit->id, \count($deposit->files), \count($deposit->files), 0);
+        }
 
         return $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $deposit->id], 'The files are deposited', [], 'success');
     }
@@ -132,11 +162,7 @@ final readonly class DepositController
             'can_update' => $this->access->can(AccessManager::UPDATE),
             'files_open' => $this->store->canChangeFiles($id),
             'max_files' => DepositStore::MAX_FILES,
-            'max_per_send' => $this->filesPerSend(),
-            'post_max_size' => $this->postMaxSize(),
-            'max_file_megabytes' => DepositStore::MAX_FILE_BYTES / 1024 / 1024,
-            'max_deposit_megabytes' => DepositStore::MAX_DEPOSIT_BYTES / 1024 / 1024,
-        ]);
+        ] + $this->limitsForTheTemplate());
     }
 
     #[Route('/admin/catalog-assistant/deposit/{id}/files', name: 'catalogassistant.deposit.files.add', methods: ['POST'], requirements: ['id' => '\d+'])]
@@ -147,11 +173,11 @@ final readonly class DepositController
         }
 
         if ($this->sendIsTooLarge($request)) {
-            return $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], 'The files sent together are larger than the server accepts (%limit%): send fewer files at a time', ['%limit%' => $this->postMaxSize()]);
+            return $this->refused($request, 'catalogassistant.deposit.show', ['id' => $id], 'The files sent together are larger than the server accepts (%limit%): send fewer files at a time', ['%limit%' => $this->sizes->format($this->limits->postMaxBytes())], Response::HTTP_REQUEST_ENTITY_TOO_LARGE);
         }
 
         if (!$this->feedback->tokenIsValid($request)) {
-            return $this->tokenRefused($request, $id);
+            return $this->refused($request, 'catalogassistant.deposit.show', ['id' => $id], 'The security token is not valid: reload the page and try again', [], Response::HTTP_FORBIDDEN);
         }
 
         $before = $this->deposits->find($id);
@@ -165,11 +191,17 @@ final readonly class DepositController
         try {
             $after = $this->store->add($id, $uploads);
         } catch (DepositRefused $refused) {
-            return $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], $refused->getMessage(), $refused->parameters);
+            return $this->refused($request, 'catalogassistant.deposit.show', ['id' => $id], $refused->getMessage(), $refused->parameters);
         }
 
         $added = \count($after->files) - \count($before->files);
         $this->access->log(AccessManager::CREATE, \sprintf('Catalog assistant: %d file(s) added to the deposit', $added), $id);
+
+        if ($this->wantsJson($request)) {
+            $this->flashTheLastPacketOfAnAdd($request, $added, \count($uploads) - $added);
+
+            return $this->accepted($id, \count($after->files), $added, \count($uploads) - $added);
+        }
 
         return $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], '%added% file(s) added, %ignored% identical file(s) already in the deposit left out', ['%added%' => $added, '%ignored%' => \count($uploads) - $added], $added > 0 ? 'success' : 'warning');
     }
@@ -300,6 +332,104 @@ final readonly class DepositController
     }
 
     /**
+     * What the pages announce is what the server takes: the limits of the module lowered to the ones of PHP, written
+     * with the units and the decimal mark of the language of the interface.
+     *
+     * @return array<string, mixed>
+     */
+    private function limitsForTheTemplate(): array
+    {
+        return [
+            'drop_zone' => $this->limits->forTheZone(),
+            'max_per_send' => $this->limits->filesPerSend(),
+            'post_max_size' => $this->sizes->format($this->limits->bytesPerSend(), 2),
+            'max_file_megabytes' => $this->sizes->megabytes($this->limits->bytesPerFile()),
+            'max_deposit_megabytes' => $this->sizes->megabytes(DepositStore::MAX_DEPOSIT_BYTES),
+        ];
+    }
+
+    /**
+     * The drop zone asks for JSON: it chains the sends itself, so a refusal is said in the answer, not in a message kept
+     * for the next page.
+     */
+    private function wantsJson(Request $request): bool
+    {
+        return str_contains((string) $request->headers->get('Accept', ''), 'application/json');
+    }
+
+    private function giveBack(Request $request, string $submission, bool $guarded): void
+    {
+        if ($guarded) {
+            $this->submissions->release($request, $submission);
+        }
+    }
+
+    /**
+     * @param array<string, scalar> $routeParameters
+     * @param array<string, scalar> $messageParameters
+     */
+    private function refused(Request $request, string $route, array $routeParameters, string $message, array $messageParameters = [], int $status = Response::HTTP_UNPROCESSABLE_ENTITY): Response
+    {
+        if (!$this->wantsJson($request)) {
+            return $this->feedback->back($request, $route, $routeParameters, $message, $messageParameters);
+        }
+
+        return $this->json(['ok' => false, 'message' => $this->feedback->reason($message, $messageParameters)], $status);
+    }
+
+    private function accepted(int $depositId, int $files, int $added, int $ignored): JsonResponse
+    {
+        return $this->json([
+            'ok' => true,
+            'deposit' => $depositId,
+            'files' => $files,
+            'added' => $added,
+            'ignored' => $ignored,
+            'addUrl' => $this->urls->generate('catalogassistant.deposit.files.add', ['id' => $depositId]),
+            'showUrl' => $this->urls->generate('catalogassistant.deposit.show', ['id' => $depositId]),
+        ], Response::HTTP_OK);
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private function json(array $payload, int $status): JsonResponse
+    {
+        $response = new JsonResponse($payload, $status);
+        $response->headers->set('Cache-Control', 'no-store, private');
+
+        return $response;
+    }
+
+    private function flashWhenTheLastPacket(Request $request, string $message): void
+    {
+        if ('1' === $request->request->get('last')) {
+            $this->feedback->flash($request, 'success', $message);
+        }
+    }
+
+    /**
+     * The packets before this one told what they added and left out: the page of the deposit says it for the whole send.
+     */
+    private function flashTheLastPacketOfAnAdd(Request $request, int $added, int $ignored): void
+    {
+        if ('1' !== $request->request->get('last')) {
+            return;
+        }
+
+        $added += max(0, $request->request->getInt('added'));
+        $ignored += max(0, $request->request->getInt('ignored'));
+
+        if ('1' === $request->request->get('created') && 0 === $ignored) {
+            $this->feedback->flash($request, 'success', 'The files are deposited');
+
+            return;
+        }
+
+        $this->feedback->flash($request, $added > 0 ? 'success' : 'warning', '%added% file(s) added, %ignored% identical file(s) already in the deposit left out', ['%added%' => $added, '%ignored%' => $ignored]);
+    }
+
+    /**
      * @return list<UploadedFile>
      */
     private function uploadedFiles(Request $request): array
@@ -310,41 +440,14 @@ final readonly class DepositController
     }
 
     /**
-     * What PHP lets through in one request: more files than this are dropped without a word.
-     */
-    private function filesPerSend(): int
-    {
-        $limit = (int) \ini_get('max_file_uploads');
-
-        return $limit > 0 ? $limit : 20;
-    }
-
-    private function postMaxSize(): string
-    {
-        return (string) \ini_get('post_max_size');
-    }
-
-    /**
      * A body larger than post_max_size reaches the application empty, token included: said as it is, it is not taken
      * for a bad token.
      */
     private function sendIsTooLarge(Request $request): bool
     {
-        $limit = self::bytesOf($this->postMaxSize());
+        $limit = $this->limits->postMaxBytes();
 
         return $limit > 0 && $request->server->getInt('CONTENT_LENGTH') > $limit && [] === $request->request->all() && [] === $request->files->all();
-    }
-
-    private static function bytesOf(string $setting): int
-    {
-        $number = (int) $setting;
-
-        return match (strtolower(substr(trim($setting), -1))) {
-            'g' => $number * 1024 ** 3,
-            'm' => $number * 1024 ** 2,
-            'k' => $number * 1024,
-            default => $number,
-        };
     }
 
     private function tokenRefused(Request $request, int $id): RedirectResponse

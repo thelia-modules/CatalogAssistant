@@ -1,5 +1,6 @@
 {% extends 'CatalogAssistant/deposit/layout.html.twig' %}
 {% set domain = 'catalogassistant.bo.default-twig' %}
+{% import 'CatalogAssistant/deposit/_drop_zone_attributes.html.twig' as zone %}
 
 {% block screen_title %}{{ 'New deposit'|trans({}, domain) }}{% endblock %}
 {% block body_testid %}catalog-assistant-deposit-new{% endblock %}
@@ -7,15 +8,15 @@
 
 {% block screen_content %}
     {% if can_create %}
-        <form method="post" action="{{ path('catalogassistant.deposit.create') }}" enctype="multipart/form-data" data-testid="catalog-assistant-deposit-form">
+        <form method="post" action="{{ path('catalogassistant.deposit.create') }}" enctype="multipart/form-data" data-testid="catalog-assistant-deposit-form"{{ zone.attributes(drop_zone, 0, 0, '') }}>
             <input type="hidden" name="_token" value="{{ assignToken() }}">
+            <input type="hidden" name="submission" value="{{ submission }}">
             <div class="card mb-4">
                 <div class="card-body">
+                    {% include 'CatalogAssistant/deposit/_drop_zone.html.twig' with {input_id: 'catalog-assistant-deposit-files', input_testid: 'catalog-assistant-deposit-files', max_per_send: max_per_send, label: 'Files of the supplier'|trans({}, domain)} only %}
                     <div class="mb-3">
-                        <label class="form-label" for="catalog-assistant-deposit-files">{{ 'Files of the supplier'|trans({}, domain) }}</label>
-                        <input class="form-control" type="file" id="catalog-assistant-deposit-files" name="files[]" multiple required accept=".csv,.tsv,.txt,.xlsx" data-testid="catalog-assistant-deposit-files">
-                        <div class="form-text">{{ 'From 1 to %max% files, .csv, .tsv, .txt or .xlsx, at most %file% MB each and %total% MB together.'|trans({'%max%': max_files, '%file%': max_file_megabytes, '%total%': max_deposit_megabytes}, domain) }}</div>
-                        <div class="form-text" data-testid="catalog-assistant-deposit-send-help" data-max-per-send="{{ max_per_send }}">{{ 'The server takes at most %count% files and %size% in one send: deposit the first ones here, then add the others from the page of the deposit.'|trans({'%count%': max_per_send, '%size%': post_max_size}, domain) }}</div>
+                        <div class="form-text mt-0">{{ 'From 1 to %max% files, .csv, .tsv, .txt or .xlsx, at most %file% MB each and %total% MB together.'|trans({'%max%': max_files, '%file%': max_file_megabytes, '%total%': max_deposit_megabytes}, domain) }}</div>
+                        <div class="form-text" data-testid="catalog-assistant-deposit-send-help" data-max-per-send="{{ max_per_send }}" data-catalog-assistant-drop-zone-target="legacy">{{ 'The server takes at most %count% files and %size% in one send: deposit the first ones here, then add the others from the page of the deposit.'|trans({'%count%': max_per_send, '%size%': post_max_size}, domain) }}</div>
                     </div>
                     <div class="mb-3">
                         <label class="form-label" for="catalog-assistant-deposit-supplier">{{ 'Supplier'|trans({}, domain) }}</label>
@@ -31,7 +32,7 @@
                         <input class="form-control" type="text" id="catalog-assistant-deposit-name" name="model_name" maxlength="{{ max_name_length }}" data-testid="catalog-assistant-deposit-name">
                         <div class="form-text">{{ 'Used only when "A new supplier" is chosen above.'|trans({}, domain) }}</div>
                     </div>
-                    <button type="submit" class="btn btn-primary" data-testid="catalog-assistant-deposit-submit">{{ 'Deposit the files'|trans({}, domain) }}</button>
+                    <button type="submit" class="btn btn-primary" data-testid="catalog-assistant-deposit-submit" data-catalog-assistant-drop-zone-target="submit">{{ 'Deposit the files'|trans({}, domain) }}</button>
                 </div>
             </div>
         </form>

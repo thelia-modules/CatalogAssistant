@@ -401,7 +401,7 @@ final class DepositScreensTest extends DepositScreenTestCase
         self::assertSame(['Référence', 'Désignation', 'Famille', 'Taille', 'Prix achat', 'Marque'], $headers);
         $examples = $page->filter('[data-testid="catalog-assistant-series-column"]')->first()->filter('[data-testid="catalog-assistant-series-column-examples"] .badge')->each(static fn (Crawler $node): string => trim($node->text()));
         self::assertSame(['HJ-1-S', 'HJ-1-M', 'HJ-2-M'], $examples, 'three values of the file');
-        self::assertStringContainsString('reference', $page->filter('[data-testid="catalog-assistant-series-column-target"]')->first()->text());
+        self::assertStringContainsString('Reference', $page->filter('[data-testid="catalog-assistant-series-column-target"]')->first()->text());
         self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-column"]')->first()->filter('[data-testid="catalog-assistant-series-column-proposed"]'), 'a target not answered yet is shown as proposed');
         self::assertGreaterThan(1, $page->filter('[data-testid="catalog-assistant-series-question"]')->count());
         $seriesUri = (string) $series->attr('href');
@@ -411,7 +411,7 @@ final class DepositScreensTest extends DepositScreenTestCase
         self::assertStringContainsString('answered as proposed', $this->client->getCrawler()->filter('[data-testid="bo-flash-success"]')->text());
         $page = $this->get($seriesUri);
         self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-question"]'), 'only the grouping is under the threshold');
-        self::assertSame('reference', trim($page->filter('[data-testid="catalog-assistant-series-column-target"]')->first()->text()), 'the answered column is written in the model');
+        self::assertSame('Reference', trim($page->filter('[data-testid="catalog-assistant-series-column-target"]')->first()->text()), 'the answered column is written in the model');
         self::assertCount(0, $page->filter('[data-testid="catalog-assistant-series-column-proposed"]'));
         self::assertSame('grouping', $page->filter('[data-testid="catalog-assistant-series-question"]')->attr('data-kind'));
 

@@ -1,0 +1,38 @@
+{#
+    The files part of the deposit forms: the native file input (the form works with it alone), and above it the drop zone
+    the Stimulus controller below switches on. The form that includes this partial carries the data-controller and the
+    values (see drop_zone_attributes).
+    Parameters: input_id, input_testid, label (already translated).
+#}
+{% set zone_domain = 'catalogassistant.bo.default-twig' %}
+<div class="mb-3" data-testid="catalog-assistant-deposit-drop-zone-block">
+    <label class="form-label" id="{{ input_id }}-label" for="{{ input_id }}" data-catalog-assistant-drop-zone-target="label">{{ label }}</label>
+    <input class="form-control" type="file" id="{{ input_id }}" name="files[]" multiple required accept=".csv,.tsv,.txt,.xlsx" data-max-per-send="{{ max_per_send }}" data-testid="{{ input_testid }}" data-catalog-assistant-drop-zone-target="input" data-action="change->catalog-assistant-drop-zone#picked">
+    <button type="button" hidden class="ca-drop-zone" id="{{ input_id }}-zone" data-testid="catalog-assistant-deposit-drop-zone" data-catalog-assistant-drop-zone-target="zone" data-action="click->catalog-assistant-drop-zone#choose dragenter->catalog-assistant-drop-zone#over dragover->catalog-assistant-drop-zone#over dragleave->catalog-assistant-drop-zone#leave drop->catalog-assistant-drop-zone#drop">
+        <i class="bi bi-cloud-arrow-up fs-1 d-block" aria-hidden="true"></i>
+        <span class="d-block fw-semibold" id="{{ input_id }}-zone-text">{{ 'Drop the files here, or click to choose them'|trans({}, zone_domain) }}</span>
+        <span class="d-block small text-body-secondary">{{ 'All the files at once: they are sent in several packets when there are many.'|trans({}, zone_domain) }}</span>
+    </button>
+    <ul class="list-unstyled row g-2 mt-1 mb-0" data-testid="catalog-assistant-drop-cards" data-catalog-assistant-drop-zone-target="list"></ul>
+    <div class="small mt-2" aria-live="polite" data-testid="catalog-assistant-drop-summary" data-catalog-assistant-drop-zone-target="summary"></div>
+    <div class="d-grid gap-2 mt-2" data-testid="catalog-assistant-drop-progress" data-catalog-assistant-drop-zone-target="progress"></div>
+    <div class="visually-hidden" role="status" data-catalog-assistant-drop-zone-target="status"></div>
+    <div class="mt-2" role="alert" data-catalog-assistant-drop-zone-target="alert"></div>
+</div>
+
+<style>
+    .ca-drop-zone { display: block; width: 100%; padding: 2rem 1rem; border: 2px dashed var(--bs-border-color); border-radius: var(--bs-border-radius); background: var(--bs-body-bg); color: var(--bs-body-color); text-align: center; }
+    .ca-drop-zone:hover, .ca-drop-zone:focus-visible, .ca-drop-zone.ca-over { border-color: var(--bs-primary); background: var(--bs-primary-bg-subtle); }
+    .ca-drop-zone:disabled { opacity: .6; cursor: not-allowed; }
+    .ca-drop-zone[hidden] { display: none; }
+</style>
+
+{# The controller is in the module: the theme registers its own controllers explicitly and is not touched. The Stimulus application of the theme is the one exported by its bootstrap file. #}
+<script type="module">
+    import { Controller } from '@hotwired/stimulus';
+    import { app } from '{{ asset('backoffice/bootstrap.js') }}';
+
+    {{ source('CatalogAssistant/deposit/_drop_zone_controller.js')|raw }}
+
+    app.register('catalog-assistant-drop-zone', CatalogAssistantDropZone);
+</script>

@@ -1,0 +1,38 @@
+{#
+    The attributes the form that holds the drop zone carries: the controller, its limits (read on the server side, never
+    written in the script) and the sentences it shows.
+#}
+{% macro attributes(limits, existing_count, existing_bytes, show_url) %}
+    {% set domain = 'catalogassistant.bo.default-twig' %}
+    {% set messages = {
+        reasonType: 'Type not accepted: only .csv, .tsv, .txt and .xlsx files'|trans({}, domain),
+        reasonTooLarge: 'Larger than the %limit% a file may weigh'|trans({}, domain),
+        reasonDuplicate: 'Already in the selection (same name and same size)'|trans({}, domain),
+        reasonDepositFull: 'The deposit holds %max% files at most: this one does not fit'|trans({}, domain),
+        reasonDepositTooBig: 'The deposit would weigh more than %limit% in all: this file does not fit'|trans({}, domain),
+        removeNamed: 'Remove %name% from the selection'|trans({}, domain),
+        summary: '%count% file(s) to send, %size%. Room left in the deposit: %files% file(s), %space%.'|trans({}, domain),
+        summaryEmpty: 'No file chosen yet. Room in the deposit: %files% file(s), %space%.'|trans({}, domain),
+        refusedNote: '%count% refused file(s) will not be sent.'|trans({}, domain),
+        packetTitle: 'Send %current% of %total%: %count% file(s), %size%'|trans({}, domain),
+        sending: 'Sending: packet %current% of %total%'|trans({}, domain),
+        done: 'All the files are sent: opening the deposit'|trans({}, domain),
+        failed: 'Send %current% of %total% failed: %reason%'|trans({}, domain),
+        sentList: 'Sent and kept in the deposit (%count%):'|trans({}, domain),
+        unsentList: 'Not sent (%count%):'|trans({}, domain),
+        completeFromPage: 'The deposit exists: complete it from its page.'|trans({}, domain),
+        openDeposit: 'Open the deposit'|trans({}, domain),
+        retryHint: 'Nothing was kept: send the files again.'|trans({}, domain),
+        network: 'The connection to the server failed'|trans({}, domain),
+        unexpected: 'The server gave an answer the page does not understand (status %status%): reload the page and try again'|trans({}, domain),
+        nothingToSend: 'Choose at least one file that is accepted'|trans({}, domain),
+        units: ['B'|trans({}, domain), 'KB'|trans({}, domain), 'MB'|trans({}, domain), 'GB'|trans({}, domain)],
+    } %}
+    {% set rendered = ' data-controller="catalog-assistant-drop-zone" data-action="submit->catalog-assistant-drop-zone#submit"'
+        ~ ' data-catalog-assistant-drop-zone-limits-value="' ~ limits|json_encode|e('html') ~ '"'
+        ~ ' data-catalog-assistant-drop-zone-messages-value="' ~ messages|json_encode|e('html') ~ '"'
+        ~ ' data-catalog-assistant-drop-zone-existing-count-value="' ~ existing_count|e('html') ~ '"'
+        ~ ' data-catalog-assistant-drop-zone-existing-bytes-value="' ~ existing_bytes|e('html') ~ '"'
+        ~ ' data-catalog-assistant-drop-zone-show-url-value="' ~ show_url|e('html') ~ '"' %}
+    {{- rendered|raw -}}
+{% endmacro %}
