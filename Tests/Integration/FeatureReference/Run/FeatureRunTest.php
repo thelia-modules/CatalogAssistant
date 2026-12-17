@@ -16,6 +16,7 @@ namespace CatalogAssistant\Tests\Integration\FeatureReference\Run;
 
 use CatalogAssistant\Ai\CallObserver;
 use CatalogAssistant\Ai\StructuredCaller;
+use CatalogAssistant\Deposit\DepositFolders;
 use CatalogAssistant\Deposit\DepositRepository;
 use CatalogAssistant\FeatureReference\FeatureInventoryReader;
 use CatalogAssistant\FeatureReference\FeatureProfileBinder;
@@ -24,6 +25,7 @@ use CatalogAssistant\FeatureReference\FeatureReferenceApplier;
 use CatalogAssistant\FeatureReference\FeatureReferenceProposer;
 use CatalogAssistant\FeatureReference\FeatureReferenceService;
 use CatalogAssistant\FeatureReference\MappingTableReader;
+use CatalogAssistant\FeatureReference\MappingTableStore;
 use CatalogAssistant\FeatureReference\Run\FeatureRunLauncher;
 use CatalogAssistant\FeatureReference\Run\FeatureRunner;
 use CatalogAssistant\FeatureReference\Run\FeatureRunRefused;
@@ -67,6 +69,36 @@ final class FeatureRunTest extends IntegrationTestCase
     private string $default;
     private string $other;
 
+    /** @var list<string> */
+    private array $tableFolders = [];
+
+    protected function tearDown(): void
+    {
+        foreach ($this->tableFolders as $folder) {
+            foreach (glob($folder.'/*') ?: [] as $file) {
+                @unlink($file);
+            }
+
+            @rmdir($folder);
+        }
+
+        parent::tearDown();
+    }
+
+    /**
+     * A mapping table kept where the store keeps them: in a folder of the deposit store.
+     */
+    private function keptTable(string $content): string
+    {
+        $folder = (string) static::getContainer()->getParameter('kernel.project_dir').'/var/catalog-assistant/deposits/'.bin2hex(random_bytes(16));
+        mkdir($folder, 0o700, true);
+        $this->tableFolders[] = $folder;
+        $path = $folder.'/mapping-table-'.bin2hex(random_bytes(4)).'.csv';
+        file_put_contents($path, $content);
+
+        return $path;
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -94,7 +126,7 @@ final class FeatureRunTest extends IntegrationTestCase
     {
         $observer = new CallObserver();
 
-        return new FeatureRunner(new FeatureRunRepository(), new DepositRepository(), new SupplierModelRepository(), $this->service($gateway, $observer), $observer);
+        return new FeatureRunner(new FeatureRunRepository(), new DepositRepository(), new SupplierModelRepository(), $this->service($gateway, $observer), $observer, new MappingTableStore(new DepositFolders((string) static::getContainer()->getParameter('kernel.project_dir')), new MappingTableReader(new ReaderFactoryWorkSourceOpener(new ReaderFactory()))));
     }
 
     private function savedModel(): SupplierModelDefinition
@@ -293,6 +325,65 @@ final class FeatureRunTest extends IntegrationTestCase
         self::assertNotNull($done->proposalId);
         self::assertNotNull(FeatureReferenceProposalQuery::create()->findPk($done->proposalId));
         self::assertCount(2, $gateway->requests, 'one call decides, one translates');
+    }
+
+    public function testTheTableOfTheRunReachesThePreparationAndIsRemovedOnceUsed(): void
+    {
+        $model = $this->savedModel();
+        $table = $this->keptTable("Supplier;Shop\nColor;Couleur zz\n");
+        $progress = $this->launcher()->launch($model->id, $this->deposit($model)->getId(), [], null, $table);
+        $gateway = new ScriptedGateway([ScriptedGateway::structured(self::translation([
+            ['index' => 0, 'values' => [0 => [$this->default => 'Noir zz'], 1 => [$this->default => 'Mat zz'], 2 => [$this->default => 'Blanc zz']]],
+        ]))]);
+
+        $this->runner($gateway)->run($progress->runId);
+
+        $done = $this->launcher()->progress($progress->runId);
+        self::assertSame('done', $done->status);
+        self::assertCount(1, $gateway->requests, 'the table decides the features: only their values are translated');
+        $entries = (new FeatureProposalRepository())->find($done->proposalId)->proposal->entries;
+        self::assertSame('mapping', $entries['Color']['origin']);
+        self::assertSame('Couleur zz', $entries['Color']['names'][$this->default]);
+        self::assertFileDoesNotExist($table);
+    }
+
+    public function testATableThatIsGoneOrNotKeptByTheStoreEndsTheRunWithAMessageAndIsNeverRead(): void
+    {
+        $model = $this->savedModel();
+        $deposit = $this->deposit($model)->getId();
+        $gone = $this->keptTable("Supplier;Shop\nColor;Couleur zz\n");
+        unlink($gone);
+        $elsewhere = $this->writeFile('table.csv', "Supplier;Shop\nColor;Couleur zz\n");
+        $launcher = $this->launcher();
+
+        foreach ([$gone, $elsewhere] as $path) {
+            $progress = $launcher->launch($model->id, $deposit, [], null, $path);
+            $this->runner(new ScriptedGateway([]))->run($progress->runId);
+
+            $failed = $launcher->progress($progress->runId);
+            self::assertSame('failed', $failed->status, $path);
+            self::assertSame(FeatureRunner::MISSING_TABLE, $failed->error, $path);
+            self::assertFalse($failed->retryLater);
+            $this->ageTheBeat($progress->runId);
+            FeatureRunQuery::create()->filterById($progress->runId)->update(['Status' => 'failed']);
+        }
+
+        self::assertFileExists($elsewhere, 'a file the store did not keep is never removed');
+    }
+
+    public function testATableTheReaderRefusesEndsTheRunWithItsOwnMessageAndParameters(): void
+    {
+        $model = $this->savedModel();
+        $table = $this->keptTable("Supplier;Shop;klingon\nColor;Teinte;x\n");
+        $progress = $this->launcher()->launch($model->id, $this->deposit($model)->getId(), [], null, $table);
+
+        $this->runner(new ScriptedGateway([]))->run($progress->runId);
+
+        $failed = $this->launcher()->progress($progress->runId);
+        self::assertSame('failed', $failed->status);
+        self::assertSame('The column "%column%" of the mapping table is not a language: the columns after the second are named by their locale, such as de_DE.', $failed->error);
+        self::assertSame(['%column%' => 'klingon'], $failed->errorParameters);
+        self::assertFileExists($table, 'a table that failed stays for the deposit purge');
     }
 
     public function testTheRunBeatsBeforeEachCallOfTheAi(): void

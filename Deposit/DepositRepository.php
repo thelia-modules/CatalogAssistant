@@ -345,7 +345,18 @@ final readonly class DepositRepository
             $row->getAdminId(),
             self::IMPORT_CLAIMED === $importJobId,
             $this->moment($row->getUpdatedAt()),
+            $this->exclusionsOf($row->getCategoryExclusions()),
         );
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function exclusionsOf(?string $json): array
+    {
+        $names = null === $json || '' === $json ? [] : json_decode($json, true, 4);
+
+        return \is_array($names) ? array_values(array_filter($names, static fn (mixed $name): bool => \is_string($name) && '' !== trim($name))) : [];
     }
 
     private function moment(mixed $value): ?\DateTimeImmutable

@@ -30,13 +30,16 @@ final readonly class AnalysisLauncher
 
     /**
      * Creates a run for the deposit and queues it. A queue that refuses the run leaves it waiting: the progress says it
-     * did not start, and resume() hands it out again.
+     * did not start, and resume() hands it out again. The categories to keep out of the analysis of a new supplier, when
+     * given, are kept on the deposit; null leaves what the deposit already holds.
+     *
+     * @param list<string>|null $exclusions
      *
      * @throws AnalysisRefused
      */
-    public function launch(int $depositId, string $locale, ?int $adminId): AnalysisProgress
+    public function launch(int $depositId, string $locale, ?int $adminId, ?array $exclusions = null): AnalysisProgress
     {
-        $run = $this->runs->create($depositId, $locale, $adminId);
+        $run = $this->runs->create($depositId, $locale, $adminId, $exclusions);
         $started = $this->dispatch($run->getId());
 
         return $this->progressOf($run->getId())->withStarted($started);

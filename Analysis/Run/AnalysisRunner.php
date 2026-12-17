@@ -104,7 +104,7 @@ final readonly class AnalysisRunner
             return $this->analyzer->resolveNewValues($deposit->supplierModelId, $deposit->inputs(), $locale);
         }
 
-        return $this->analyzer->analyse((string) $deposit->modelName, $deposit->inputs(), $locale);
+        return $this->analyzer->analyse((string) $deposit->modelName, $deposit->inputs(), $locale, $deposit->categoryExclusions);
     }
 
     /**

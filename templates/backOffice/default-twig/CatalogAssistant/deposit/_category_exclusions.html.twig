@@ -1,0 +1,14 @@
+{% set domain = 'catalogassistant.bo.default-twig' %}
+<fieldset class="mb-3" data-testid="{{ testid }}">
+    <legend class="form-label fs-6">{{ 'Categories kept out of the analysis'|trans({}, domain) }}</legend>
+    <input type="hidden" name="exclusions_sent" value="1">
+    <div class="border rounded p-2 overflow-auto" style="max-height: 14rem" data-testid="{{ testid }}-list">
+        {% for choice in choices %}
+            <div class="form-check" style="margin-left: {{ choice.depth * 1.25 }}rem">
+                <input class="form-check-input" type="checkbox" name="exclusions[]" value="{{ choice.name }}" id="{{ field_id }}-{{ loop.index0 }}"{{ choice.selected ? ' checked' : '' }} data-testid="{{ testid }}-choice">
+                <label class="form-check-label text-break" for="{{ field_id }}-{{ loop.index0 }}" title="{{ choice.paths|join(', ') }}">{{ choice.name }}{% if not choice.known %} <span class="text-muted small">({{ 'not a category of the shop any more'|trans({}, domain) }})</span>{% elseif choice.paths|length > 1 %} <span class="text-muted small" data-testid="{{ testid }}-shared">({{ '%count% categories carry this name, all are kept out'|trans({'%count%': choice.paths|length}, domain) }})</span>{% endif %}</label>
+            </div>
+        {% endfor %}
+    </div>
+    <div class="form-text">{{ help }}</div>
+</fieldset>

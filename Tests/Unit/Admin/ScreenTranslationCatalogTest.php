@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Tests\Unit\Admin;
 
+use CatalogAssistant\Admin\Presenter\TooManyExclusions;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -59,6 +60,22 @@ final class ScreenTranslationCatalogTest extends TestCase
         self::assertSame([], $lost);
     }
 
+    public function testTheMessagesOfTheCategoryChoicesAreTranslatedForReal(): void
+    {
+        $english = require self::MODULE.'/I18n/backOffice/default-twig/en_US.php';
+        $french = require self::MODULE.'/I18n/backOffice/default-twig/fr_FR.php';
+
+        foreach ([TooManyExclusions::TEMPLATE, '%count% categories carry this name, all are kept out'] as $text) {
+            self::assertArrayHasKey($text, $english);
+            self::assertArrayHasKey($text, $french);
+            self::assertNotSame($text, $french[$text], 'the French is not the English sentence');
+
+            foreach (['%maximum%', '%count%'] as $placeholder) {
+                self::assertSame(str_contains($text, $placeholder), str_contains($french[$text], $placeholder));
+            }
+        }
+    }
+
     public function testTheScanFindsTheMessages(): void
     {
         $messages = array_keys(self::messages());
@@ -66,6 +83,8 @@ final class ScreenTranslationCatalogTest extends TestCase
         self::assertContains('Tick the box to confirm that the catalog may be changed', $messages, 'a message of a controller');
         self::assertContains('What each column of the file holds', $messages, 'a message of a template');
         self::assertContains('The analysis is waiting: no worker took it yet', $messages);
+        self::assertContains('Save the settings', $messages, 'a message of the settings screen');
+        self::assertContains('The writing guide and each example hold at most 4000 characters', $messages, 'a message of the settings presenter');
         self::assertGreaterThanOrEqual(80, \count($messages));
     }
 
@@ -75,7 +94,7 @@ final class ScreenTranslationCatalogTest extends TestCase
     private static function messages(): array
     {
         $messages = [];
-        $templates = glob(self::MODULE.'/templates/backOffice/default-twig/CatalogAssistant/{deposit,series,features}/*.twig', \GLOB_BRACE) ?: [];
+        $templates = glob(self::MODULE.'/templates/backOffice/default-twig/CatalogAssistant/{deposit,series,features,models}/*.twig', \GLOB_BRACE) ?: [];
 
         foreach ($templates as $file) {
             preg_match_all("/'((?:[^'\\\\]|\\\\.)*)'\\s*\\|\\s*trans\\(/", (string) file_get_contents($file), $matches);
@@ -86,8 +105,8 @@ final class ScreenTranslationCatalogTest extends TestCase
         }
 
         $sources = [
-            ...(glob(self::MODULE.'/Controller/Admin/{Deposit,Series,FeatureReference}Controller.php', \GLOB_BRACE) ?: []),
-            ...(glob(self::MODULE.'/Admin/Presenter/{Deposit,Series,Feature}*.php', \GLOB_BRACE) ?: []),
+            ...(glob(self::MODULE.'/Controller/Admin/{Deposit,Series,FeatureReference,ModelSettings}Controller.php', \GLOB_BRACE) ?: []),
+            ...(glob(self::MODULE.'/Admin/Presenter/{Deposit,Series,Feature,ModelSettings}*.php', \GLOB_BRACE) ?: []),
         ];
 
         foreach ($sources as $file) {

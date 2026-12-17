@@ -104,6 +104,53 @@ final readonly class SupplierModelRepository
         }
     }
 
+    /**
+     * Changes a model that nothing works on. The row is locked first, like a delete does, and read again under the lock:
+     * what a worker saved a moment ago is the base of the change, and a run created meanwhile waits for this transaction.
+     * The callback gets the model as it is and returns the one to keep, or refuses by throwing; nothing is written then.
+     *
+     * @param \Closure(SupplierModelDefinition): SupplierModelDefinition $change
+     *
+     * @return SupplierModelDefinition|null the model as kept, null when it does not exist
+     *
+     * @throws ModelInUse
+     */
+    public function changeWhenIdle(int $id, \Closure $change): ?SupplierModelDefinition
+    {
+        $connection = Propel::getConnection();
+        $connection->beginTransaction();
+        $inUse = false;
+        $kept = null;
+
+        try {
+            $locked = $connection->prepare('SELECT `id`, `profile_id` FROM `catalog_assistant_supplier_model` WHERE `id` = ? FOR UPDATE');
+            $locked->execute([$id]);
+            $found = $locked->fetch(\PDO::FETCH_ASSOC);
+
+            if (\is_array($found)) {
+                $inUse = $this->isInUse($id, null === $found['profile_id'] || '' === $found['profile_id'] ? null : (int) $found['profile_id']);
+
+                if (!$inUse) {
+                    SupplierModelTableMap::clearInstancePool();
+                    $current = $this->find($id);
+                    $kept = null === $current ? null : $this->save($change($current));
+                }
+            }
+
+            $connection->commit();
+        } catch (\Throwable $exception) {
+            $connection->rollBack();
+
+            throw $exception;
+        }
+
+        if ($inUse) {
+            throw ModelInUse::forChange($id);
+        }
+
+        return $kept;
+    }
+
     public function find(int $id): ?SupplierModelDefinition
     {
         $row = SupplierModelQuery::create()->findPk($id);

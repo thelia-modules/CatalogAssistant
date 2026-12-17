@@ -54,6 +54,16 @@ final readonly class ShopReferential
     }
 
     /**
+     * The categories alone, for a screen that lets the merchant choose some: one query for the titles, one for the rows.
+     *
+     * @return list<array{id: int, path: string, parentId: int, visible: bool}>
+     */
+    public function categoryTree(string $locale): array
+    {
+        return $this->categories($locale, Lang::getDefaultLanguage()->getLocale());
+    }
+
+    /**
      * @return list<array{id: int, path: string, parentId: int, visible: bool}>
      */
     private function categories(string $locale, string $fallback): array

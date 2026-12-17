@@ -238,6 +238,7 @@
         <column name="simulated_at" type="TIMESTAMP" />
         <column name="import_job_id" type="INTEGER" />
         <column name="files_held_at" type="TIMESTAMP" />
+        <column name="category_exclusions" type="LONGVARCHAR" />
         <column name="admin_id" type="INTEGER" />
         <foreign-key foreignTable="catalog_assistant_supplier_model" name="fk_catalog_assistant_deposit_model" onDelete="SET NULL" onUpdate="CASCADE">
             <reference foreign="id" local="supplier_model_id" />
@@ -279,6 +280,7 @@
         <column name="supplier_model_id" required="true" type="INTEGER" />
         <column name="deposit_id" required="true" type="INTEGER" />
         <column name="locales" required="true" type="LONGVARCHAR" />
+        <column name="mapping_table" type="VARCHAR" size="255" />
         <column name="status" required="true" type="VARCHAR" size="16" />
         <column name="error" type="VARCHAR" size="255" />
         <column name="error_parameters" type="LONGVARCHAR" />

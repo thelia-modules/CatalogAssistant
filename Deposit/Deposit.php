@@ -25,7 +25,8 @@ final readonly class Deposit
 {
     /**
      * @param list<DepositedFile> $files
-     * @param bool                $importStarting an import claimed the deposit and has not recorded its job yet
+     * @param bool                $importStarting     an import claimed the deposit and has not recorded its job yet
+     * @param list<string>        $categoryExclusions names of shop categories the merchant keeps out of the analysis of a new supplier
      */
     public function __construct(
         public int $id,
@@ -40,6 +41,7 @@ final readonly class Deposit
         public ?int $adminId = null,
         public bool $importStarting = false,
         public ?\DateTimeImmutable $updatedAt = null,
+        public array $categoryExclusions = [],
     ) {
     }
 

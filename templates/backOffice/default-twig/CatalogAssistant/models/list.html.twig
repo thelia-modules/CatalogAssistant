@@ -50,6 +50,8 @@
                                     <a href="{{ path('catalogassistant.writing.show', {id: model.id}) }}" data-testid="catalog-assistant-models-writing">{{ 'Writing'|trans({}, domain) }}</a>
                                     ·
                                     <a href="{{ path('catalogassistant.features.show', {id: model.id}) }}" data-testid="catalog-assistant-models-features">{{ 'Feature reference'|trans({}, domain) }}</a>
+                                    ·
+                                    <a href="{{ path('catalogassistant.model.settings', {id: model.id}) }}" data-testid="catalog-assistant-models-settings">{{ 'Settings'|trans({}, domain) }}</a>
                                     {% if model.profileId %}
                                         ·
                                         <a href="{{ path('csvimporter.index') }}" data-testid="catalog-assistant-models-profile">{{ 'Import profile'|trans({}, domain) }}</a>

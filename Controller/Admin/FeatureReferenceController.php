@@ -14,15 +14,19 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Controller\Admin;
 
+use CatalogAssistant\Admin\DropZoneLimits;
 use CatalogAssistant\Admin\Presenter\DepositFeedback;
 use CatalogAssistant\Admin\Presenter\FeaturePresenter;
 use CatalogAssistant\Admin\ScreenAccess;
 use CatalogAssistant\Admin\ScreenRenderer;
+use CatalogAssistant\Admin\SizeFormatter;
 use CatalogAssistant\Deposit\Deposit;
 use CatalogAssistant\Deposit\DepositRepository;
 use CatalogAssistant\FeatureReference\FeatureProposalRepository;
 use CatalogAssistant\FeatureReference\FeatureReferenceService;
 use CatalogAssistant\FeatureReference\InvalidFeatureProposal;
+use CatalogAssistant\FeatureReference\InvalidMappingTable;
+use CatalogAssistant\FeatureReference\MappingTableStore;
 use CatalogAssistant\FeatureReference\Run\FeatureRunLauncher;
 use CatalogAssistant\FeatureReference\Run\FeatureRunRefused;
 use CatalogAssistant\FeatureReference\StoredFeatureProposal;
@@ -31,6 +35,7 @@ use CatalogAssistant\Supplier\InvalidSupplierModel;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
 use CatalogAssistant\Supplier\SupplierModelRepository;
 use CatalogAssistant\Writing\ShopLanguages;
+use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
@@ -57,6 +62,9 @@ final readonly class FeatureReferenceController
         private FeatureProposalRepository $proposals,
         private ShopReferential $shop,
         private ShopLanguages $languages,
+        private MappingTableStore $tables,
+        private DropZoneLimits $limits,
+        private SizeFormatter $sizes,
     ) {
     }
 
@@ -73,7 +81,10 @@ final readonly class FeatureReferenceController
             return $this->feedback->notFound();
         }
 
-        return $this->screens->render('CatalogAssistant/features/show.html.twig', $this->presenter->show($model, max(0, $request->query->getInt('round'))) + ['can_create' => $this->access->can(AccessManager::CREATE)]);
+        return $this->screens->render('CatalogAssistant/features/show.html.twig', $this->presenter->show($model, max(0, $request->query->getInt('round'))) + [
+            'can_create' => $this->access->can(AccessManager::CREATE),
+            'max_table_megabytes' => $this->sizes->megabytes($this->limits->bytesPerFile()),
+        ]);
     }
 
     #[Route('/admin/catalog-assistant/model/{id}/features/prepare', name: 'catalogassistant.features.prepare', methods: ['POST'], requirements: ['id' => '\d+'])]
@@ -106,10 +117,27 @@ final readonly class FeatureReferenceController
         $default = $this->languages->defaultLocale();
         $locales = array_values(array_intersect(array_diff($this->languages->activeLocales(), [$default]), array_map('strval', $request->request->all('locales'))));
 
+        $table = null;
+        $upload = $request->files->get('mapping_table');
+
+        if ($upload instanceof UploadedFile) {
+            try {
+                $table = $this->tables->keep($upload, $deposit, $this->limits->bytesPerFile());
+            } catch (InvalidMappingTable $refused) {
+                return $this->feedback->back($request, 'catalogassistant.features.show', ['id' => $id], $refused->template, $refused->parameters);
+            }
+        }
+
         try {
-            $started = $this->runs->launch($id, $deposit->id, $locales, $this->access->adminId())->started;
+            $started = $this->runs->launch($id, $deposit->id, $locales, $this->access->adminId(), $table)->started;
         } catch (FeatureRunRefused $refused) {
+            $this->tables->discard($table);
+
             return $this->feedback->back($request, 'catalogassistant.features.show', ['id' => $id], $refused->getMessage());
+        } catch (\Throwable $failure) {
+            $this->tables->discard($table);
+
+            throw $failure;
         }
 
         return $this->asked($request, $id, $started);

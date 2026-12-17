@@ -186,6 +186,9 @@
                 {% else %}
                     <form method="post" action="{{ path('catalogassistant.deposit.analyse', {id: deposit.id}) }}" class="mt-2" data-testid="catalog-assistant-deposit-analyse-form">
                         <input type="hidden" name="_token" value="{{ assignToken() }}">
+                        {% if category_choices %}
+                            {% include 'CatalogAssistant/deposit/_category_exclusions.html.twig' with {choices: category_choices, field_id: 'catalog-assistant-deposit-exclusions', testid: 'catalog-assistant-deposit-exclusions', help: 'The assistant never proposes these categories, nor anything below them, for the products of this supplier. The supplier model keeps the choice.'|trans({}, domain)} only %}
+                        {% endif %}
                         <button type="submit" class="btn btn-primary" data-testid="catalog-assistant-deposit-analyse">{{ analysis is null ? 'Analyse the files'|trans({}, domain) : 'Analyse again'|trans({}, domain) }}</button>
                     </form>
                 {% endif %}

@@ -17,6 +17,7 @@ namespace CatalogAssistant\Analysis\Run;
 use CatalogAssistant\Model\AnalysisRun;
 use CatalogAssistant\Model\AnalysisRunQuery;
 use CatalogAssistant\Model\Map\AnalysisRunTableMap;
+use CatalogAssistant\Model\Map\DepositTableMap;
 use Propel\Runtime\ActiveQuery\Criteria;
 use Propel\Runtime\Propel;
 
@@ -52,11 +53,14 @@ final readonly class AnalysisRunRepository
 
     /**
      * Creates a run for the deposit, unless the deposit has a run that waits or works. The deposit row is locked first,
-     * so that two launches at once give one run.
+     * so that two launches at once give one run. The categories to keep out, when given, are kept on the deposit in the
+     * same transaction, so that a launch that is refused changes nothing.
+     *
+     * @param list<string>|null $exclusions
      *
      * @throws AnalysisRefused
      */
-    public function create(int $depositId, string $locale, ?int $adminId): AnalysisRun
+    public function create(int $depositId, string $locale, ?int $adminId, ?array $exclusions = null): AnalysisRun
     {
         $connection = Propel::getConnection();
         $connection->beginTransaction();
@@ -68,6 +72,10 @@ final readonly class AnalysisRunRepository
 
             if ($this->hasLivingRun($depositId)) {
                 throw new AnalysisRefused('An analysis of this deposit is already waiting or running.');
+            }
+
+            if (null !== $exclusions) {
+                $this->keepExclusions($depositId, $exclusions);
             }
 
             $run = (new AnalysisRun())
@@ -257,6 +265,16 @@ final readonly class AnalysisRunRepository
         if ((new \CatalogAssistant\Deposit\DepositRepository())->filesAreBeingRead($depositId)) {
             throw new AnalysisRefused(\CatalogAssistant\Deposit\DepositRepository::FILES_BEING_READ);
         }
+    }
+
+    /**
+     * @param list<string> $exclusions
+     */
+    private function keepExclusions(int $depositId, array $exclusions): void
+    {
+        $statement = Propel::getConnection()->prepare('UPDATE `catalog_assistant_deposit` SET `category_exclusions` = ? WHERE `id` = ?');
+        $statement->execute([[] === $exclusions ? null : json_encode($exclusions, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE), $depositId]);
+        DepositTableMap::clearInstancePool();
     }
 
     private function lockDeposit(int $depositId): void

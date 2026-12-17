@@ -15,8 +15,10 @@ declare(strict_types=1);
 namespace CatalogAssistant\Controller\Admin;
 
 use CatalogAssistant\Admin\DropZoneLimits;
+use CatalogAssistant\Admin\Presenter\CategoryChoices;
 use CatalogAssistant\Admin\Presenter\DepositFeedback;
 use CatalogAssistant\Admin\Presenter\DepositPresenter;
+use CatalogAssistant\Admin\Presenter\TooManyExclusions;
 use CatalogAssistant\Admin\ScreenAccess;
 use CatalogAssistant\Admin\ScreenRenderer;
 use CatalogAssistant\Admin\SizeFormatter;
@@ -65,6 +67,7 @@ final readonly class DepositController
         private DropZoneLimits $limits,
         private SizeFormatter $sizes,
         private SubmissionLedger $submissions,
+        private CategoryChoices $categories,
     ) {
     }
 
@@ -162,6 +165,7 @@ final readonly class DepositController
             'can_update' => $this->access->can(AccessManager::UPDATE),
             'files_open' => $this->store->canChangeFiles($id),
             'max_files' => DepositStore::MAX_FILES,
+            'category_choices' => null === $deposit->supplierModelId && $this->access->can(AccessManager::CREATE) ? $this->categories->offer($deposit->categoryExclusions) : [],
         ] + $this->limitsForTheTemplate());
     }
 
@@ -245,7 +249,9 @@ final readonly class DepositController
             return $this->tokenRefused($request, $id);
         }
 
-        if (!$this->deposits->find($id) instanceof Deposit) {
+        $deposit = $this->deposits->find($id);
+
+        if (!$deposit instanceof Deposit) {
             return $this->feedback->notFound();
         }
 
@@ -254,8 +260,10 @@ final readonly class DepositController
                 $run = $this->analyses->latestOfDeposit($id) ?? throw new AnalysisRefused('There is no analysis with this number.');
                 $started = $this->analyses->resume($run->runId);
             } else {
-                $started = $this->analyses->launch($id, Lang::getDefaultLanguage()->getLocale(), $this->access->adminId())->started;
+                $started = $this->analyses->launch($id, Lang::getDefaultLanguage()->getLocale(), $this->access->adminId(), $this->exclusionsOf($deposit, $request))->started;
             }
+        } catch (TooManyExclusions $tooMany) {
+            return $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], TooManyExclusions::TEMPLATE, $tooMany->parameters);
         } catch (AnalysisRefused $refused) {
             return $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], $refused->getMessage());
         }
@@ -329,6 +337,21 @@ final readonly class DepositController
         return $launched['started']
             ? $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], 'The import is running: this page follows it', [], 'success')
             : $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], 'The import is waiting: no worker took it yet', [], 'warning');
+    }
+
+    /**
+     * The categories the merchant keeps out of the analysis of a new supplier, when the form says them (a form that
+     * leaves the choice out keeps what the deposit holds). A deposit of a known supplier keeps the exclusions of its model.
+     *
+     * @return list<string>|null
+     */
+    private function exclusionsOf(Deposit $deposit, Request $request): ?array
+    {
+        if (null !== $deposit->supplierModelId || '1' !== $request->request->get('exclusions_sent')) {
+            return null;
+        }
+
+        return $this->categories->chosen($request->request->all()['exclusions'] ?? [], $deposit->categoryExclusions);
     }
 
     /**

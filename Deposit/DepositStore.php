@@ -16,6 +16,7 @@ namespace CatalogAssistant\Deposit;
 
 use CatalogAssistant\Analysis\DepositInput;
 use CatalogAssistant\Analysis\FileSampler;
+use CatalogAssistant\FeatureReference\MappingTableStore;
 use CatalogAssistant\Merge\CollisionStore;
 use CatalogAssistant\Recognition\SupplierRecognizer;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
@@ -240,6 +241,7 @@ final readonly class DepositStore
 
         foreach (array_keys($directories) as $directory) {
             CollisionStore::remove($directory);
+            MappingTableStore::removeIn($directory);
             @rmdir($directory);
         }
 

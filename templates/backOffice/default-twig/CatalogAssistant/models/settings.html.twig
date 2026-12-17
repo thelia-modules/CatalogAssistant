@@ -1,0 +1,64 @@
+{% extends 'CatalogAssistant/deposit/layout.html.twig' %}
+{% set domain = 'catalogassistant.bo.default-twig' %}
+
+{% block screen_title %}{{ 'Settings of %name%'|trans({'%name%': model.name}, domain) }}{% endblock %}
+{% block body_testid %}catalog-assistant-model-settings{% endblock %}
+{% block screen_testid %}catalog-assistant-model-settings-page{% endblock %}
+
+{% block screen_content %}
+    {% set mode_labels = {
+        rewrite: 'Rewrite the texts of the file'|trans({}, domain),
+        translate: 'Translate the texts of the file into the default language'|trans({}, domain),
+        verbatim: 'Keep the texts of the file as they are'|trans({}, domain),
+    } %}
+    <form method="post" action="{{ path('catalogassistant.model.settings.save', {id: model.id}) }}" data-testid="catalog-assistant-model-settings-form">
+        <input type="hidden" name="_token" value="{{ assignToken() }}">
+        <fieldset{{ can_update ? '' : ' disabled' }}>
+            <div class="card mb-4" data-testid="catalog-assistant-model-settings-analysis">
+                <div class="card-header">{{ 'Analysis'|trans({}, domain) }}</div>
+                <div class="card-body">
+                    {% if category_choices %}
+                        {% include 'CatalogAssistant/deposit/_category_exclusions.html.twig' with {choices: category_choices, field_id: 'catalog-assistant-model-exclusions', testid: 'catalog-assistant-model-exclusions', help: 'The assistant never proposes these categories, nor anything below them, for the products of this supplier.'|trans({}, domain)} only %}
+                    {% else %}
+                        <p class="text-muted mb-0" data-testid="catalog-assistant-model-exclusions-none">{{ 'The shop has no category yet.'|trans({}, domain) }}</p>
+                    {% endif %}
+                </div>
+            </div>
+
+            <div class="card mb-4" data-testid="catalog-assistant-model-settings-writing">
+                <div class="card-header">{{ 'Writing'|trans({}, domain) }}</div>
+                <div class="card-body">
+                    <div class="mb-3">
+                        <label class="form-label" for="catalog-assistant-model-mode">{{ 'How the texts are written'|trans({}, domain) }}</label>
+                        <select class="form-select" id="catalog-assistant-model-mode" name="mode" data-testid="catalog-assistant-model-mode">
+                            {% for value in writing_modes %}
+                                <option value="{{ value }}"{{ value == mode ? ' selected' : '' }}>{{ mode_labels[value] }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="catalog-assistant-model-instruction">{{ 'Writing guide'|trans({}, domain) }}</label>
+                        <textarea class="form-control" id="catalog-assistant-model-instruction" name="instruction" rows="5" maxlength="{{ maximum_text_length }}" data-testid="catalog-assistant-model-instruction">{{ instruction }}</textarea>
+                        <div class="form-text">{{ 'The tone and the rules the AI follows to write the sheets of this supplier. Leave it empty to use the default style. At most %max% characters.'|trans({'%max%': maximum_text_length}, domain) }}</div>
+                    </div>
+                    <div data-testid="catalog-assistant-model-examples">
+                        <p class="form-label mb-1">{{ 'Examples of sheets'|trans({}, domain) }}</p>
+                        <div class="form-text mt-0 mb-2">{{ 'Up to %count% descriptions that set the tone. Fill an empty box to add an example, empty a box to remove it.'|trans({'%count%': example_slots|length}, domain) }}</div>
+                        {% for example in example_slots %}
+                            <div class="mb-2">
+                                <label class="form-label small mb-0" for="catalog-assistant-model-example-{{ loop.index0 }}">{{ 'Example %number%'|trans({'%number%': loop.index}, domain) }}</label>
+                                <textarea class="form-control" id="catalog-assistant-model-example-{{ loop.index0 }}" name="examples[]" rows="3" maxlength="{{ maximum_text_length }}" data-testid="catalog-assistant-model-example">{{ example }}</textarea>
+                            </div>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+        </fieldset>
+        {% if can_update %}
+            <button type="submit" class="btn btn-primary" data-testid="catalog-assistant-model-settings-save">{{ 'Save the settings'|trans({}, domain) }}</button>
+        {% else %}
+            <p class="text-muted" data-testid="catalog-assistant-model-settings-readonly">{{ 'Changing the settings needs the update right of the assistant.'|trans({}, domain) }}</p>
+        {% endif %}
+        <a class="btn btn-link" href="{{ path('catalogassistant.index') }}">{{ 'Back to the supplier models'|trans({}, domain) }}</a>
+    </form>
+{% endblock %}

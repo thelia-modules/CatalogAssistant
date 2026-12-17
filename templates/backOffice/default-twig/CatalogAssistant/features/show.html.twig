@@ -61,7 +61,7 @@
                     <p class="text-muted mb-0" data-testid="catalog-assistant-features-no-deposit">{{ 'No deposit of this supplier: deposit its files first.'|trans({}, domain) }}</p>
                 {% else %}
                     <p class="small text-muted">{{ 'The AI reads the features of the files of the chosen deposit and proposes which to keep and how to name them. Nothing is written in the shop before you apply the proposal.'|trans({}, domain) }}</p>
-                    <form method="post" action="{{ path('catalogassistant.features.prepare', {id: model.id}) }}" data-testid="catalog-assistant-features-prepare-form">
+                    <form method="post" action="{{ path('catalogassistant.features.prepare', {id: model.id}) }}" enctype="multipart/form-data" data-testid="catalog-assistant-features-prepare-form">
                         <input type="hidden" name="_token" value="{{ assignToken() }}">
                         <div class="mb-3">
                             <label class="form-label" for="catalog-assistant-features-deposit">{{ 'Deposit'|trans({}, domain) }}</label>
@@ -70,6 +70,11 @@
                                     <option value="{{ deposit.id }}">#{{ deposit.id }} · {{ deposit.createdAt|date('Y-m-d H:i') }} · {% for file in deposit.files %}{{ file.name }}{{ not loop.last ? ', ' : '' }}{% endfor %}</option>
                                 {% endfor %}
                             </select>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label" for="catalog-assistant-features-mapping-table">{{ 'Mapping table (optional)'|trans({}, domain) }}</label>
+                            <input class="form-control" type="file" id="catalog-assistant-features-mapping-table" name="mapping_table" accept=".csv,.tsv,.txt,.xlsx" data-testid="catalog-assistant-features-mapping-table">
+                            <div class="form-text">{{ 'A CSV file or an xlsx workbook, at most %size% MB. First row: headers. Column 1: the name of the feature in the supplier file. Column 2: its name in the default language of the shop. Each next column: a language, its header written like de_DE. A feature of the table is kept under the name you give; the AI proposes the others.'|trans({'%size%': max_table_megabytes}, domain) }}</div>
                         </div>
                         {% if extra_locales is not empty %}
                             <fieldset class="mb-3" data-testid="catalog-assistant-features-locales">

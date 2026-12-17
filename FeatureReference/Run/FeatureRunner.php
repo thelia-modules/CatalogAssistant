@@ -20,6 +20,7 @@ use CatalogAssistant\Deposit\DepositRepository;
 use CatalogAssistant\FeatureReference\FeatureReferenceService;
 use CatalogAssistant\FeatureReference\InvalidFeatureProposal;
 use CatalogAssistant\FeatureReference\InvalidMappingTable;
+use CatalogAssistant\FeatureReference\MappingTableStore;
 use CatalogAssistant\Model\FeatureRun;
 use CatalogAssistant\Supplier\InvalidSupplierModel;
 use CatalogAssistant\Supplier\SupplierModelRepository;
@@ -38,6 +39,7 @@ final readonly class FeatureRunner
     public const MISSING_DEPOSIT = 'This deposit does not exist.';
     public const MISSING_MODEL = 'This supplier model does not exist.';
     public const CANNOT_PREPARE = 'The proposal cannot be made: %reason%';
+    public const MISSING_TABLE = 'The mapping table is no longer there: send it again with the preparation.';
 
     public function __construct(
         private FeatureRunRepository $runs,
@@ -45,6 +47,7 @@ final readonly class FeatureRunner
         private SupplierModelRepository $models,
         private FeatureReferenceService $service,
         private CallObserver $observer,
+        private MappingTableStore $tables,
     ) {
     }
 
@@ -64,7 +67,9 @@ final readonly class FeatureRunner
             $this->fail($run, $failure->getMessage(), [], $failure->retryLater);
         } catch (UnreadableFileException) {
             $this->fail($run, self::UNREADABLE_FILE, [], false);
-        } catch (InvalidFeatureProposal|InvalidMappingTable|InvalidSupplierModel $refused) {
+        } catch (InvalidMappingTable $refused) {
+            $this->fail($run, $refused->template, $refused->parameters, false);
+        } catch (InvalidFeatureProposal|InvalidSupplierModel $refused) {
             $this->fail($run, self::CANNOT_PREPARE, ['%reason%' => $refused->getMessage()], false);
         } catch (\Throwable $exception) {
             $this->fail($run, self::UNEXPECTED_ERROR, [], false);
@@ -99,15 +104,24 @@ final readonly class FeatureRunner
 
         $locales = array_values(array_map('strval', json_decode($run->getLocales(), true, 4, \JSON_THROW_ON_ERROR)));
 
+        $table = $run->getMappingTable();
+
+        if (null !== $table && !$this->tables->isKept($table)) {
+            $this->runs->fail($run, self::MISSING_TABLE, [], false);
+
+            return;
+        }
+
         $this->observer->arm(fn () => $this->runs->beat($run));
 
         try {
-            $stored = $this->service->prepare($model, $deposit->paths(), $locales, null, $names);
+            $stored = $this->service->prepare($model, $deposit->paths(), $locales, $table, $names);
         } finally {
             $this->observer->disarm();
         }
 
         $this->runs->finish($run, $stored->id);
+        $this->tables->discard($table);
     }
 
     /**

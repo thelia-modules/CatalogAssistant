@@ -32,13 +32,14 @@ final readonly class FeatureRunLauncher
      * Creates a run for the model and queues it. A queue that refuses the run leaves it waiting: the progress says it did
      * not start, and resume() hands it out again.
      *
-     * @param list<string> $locales the languages besides the default one
+     * @param list<string> $locales      the languages besides the default one
+     * @param string|null  $mappingTable the path of the table of correspondence of the merchant, kept by MappingTableStore
      *
      * @throws FeatureRunRefused
      */
-    public function launch(int $supplierModelId, int $depositId, array $locales, ?int $adminId): FeatureRunProgress
+    public function launch(int $supplierModelId, int $depositId, array $locales, ?int $adminId, ?string $mappingTable = null): FeatureRunProgress
     {
-        $run = $this->runs->create($supplierModelId, $depositId, $locales, $adminId);
+        $run = $this->runs->create($supplierModelId, $depositId, $locales, $adminId, $mappingTable);
         $started = $this->dispatch($run->getId());
 
         return $this->progressOf($run->getId())->withStarted($started);

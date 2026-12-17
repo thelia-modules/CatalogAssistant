@@ -56,7 +56,7 @@ final readonly class FeatureRunRepository
      *
      * @throws FeatureRunRefused
      */
-    public function create(int $supplierModelId, int $depositId, array $locales, ?int $adminId): FeatureRun
+    public function create(int $supplierModelId, int $depositId, array $locales, ?int $adminId, ?string $mappingTable = null): FeatureRun
     {
         $connection = Propel::getConnection();
         $connection->beginTransaction();
@@ -79,6 +79,7 @@ final readonly class FeatureRunRepository
                 ->setSupplierModelId($supplierModelId)
                 ->setDepositId($depositId)
                 ->setLocales(json_encode(array_values($locales), \JSON_THROW_ON_ERROR))
+                ->setMappingTable($mappingTable)
                 ->setStatus(FeatureRunStatus::Queued->value)
                 ->setRetryLater(false)
                 ->setAdminId($adminId);
