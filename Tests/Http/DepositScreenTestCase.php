@@ -306,8 +306,8 @@ abstract class DepositScreenTestCase extends WebIntegrationTestCase
         return CsvImporterJobQuery::create()->findPk($id);
     }
 
-    protected function finish(\CsvImporter\Model\CsvImporterJob $job): void
+    protected function finish(\CsvImporter\Model\CsvImporterJob $job, int $created = 1, int $failed = 0): void
     {
-        $job->setStatus(JobStatus::Done->value)->save();
+        $job->setStatus(JobStatus::Done->value)->setCreatedRows($created)->setFailedRows($failed)->save();
     }
 }

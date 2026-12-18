@@ -16,12 +16,15 @@ namespace CatalogAssistant\Tests\Unit\Ai;
 
 use CatalogAssistant\Ai\AiCallFailed;
 use CatalogAssistant\Ai\AiFailureReason;
+use CatalogAssistant\Ai\CallObserver;
 use CatalogAssistant\Ai\StructuredCall;
 use CatalogAssistant\Ai\StructuredCaller;
 use CatalogAssistant\Ai\UntrustedText;
 use CatalogAssistant\Tests\Ai\ScriptedGateway;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\AbstractLogger;
+use Psr\Log\LogLevel;
 use Thelia\Domain\Ai\AiFinishReason;
 use Thelia\Domain\Ai\AiJurisdiction;
 use Thelia\Domain\Ai\AiMessageRole;
@@ -203,6 +206,56 @@ final class StructuredCallerTest extends TestCase
         yield 'jurisdiction' => [new AiJurisdictionRefusedException('main', AiJurisdiction::OutsideEuropeanUnion), AiFailureReason::JurisdictionRefused, false];
         yield 'key unreadable' => [new AiKeyDecryptionException('main'), AiFailureReason::Other, false];
         yield 'unknown usage' => [new UnknownAiUsageException(self::USAGE), AiFailureReason::Other, false];
+    }
+
+    public function testARefusalTheMerchantCanForeseeIsLoggedAsInformationAndAFailureOfTheProviderAsAWarning(): void
+    {
+        $levels = [];
+
+        foreach ([new AiBudgetExceededException(self::USAGE), new InactiveAiUsageException(self::USAGE), new AiRateLimitExceededException(self::USAGE), new AiProviderUnavailableException('main', false, 'down')] as $exception) {
+            $logger = new class extends AbstractLogger {
+                public string $level = '';
+
+                public function log($level, \Stringable|string $message, array $context = []): void
+                {
+                    $this->level = (string) $level;
+                }
+            };
+
+            try {
+                (new StructuredCaller(new ScriptedGateway([$exception]), new CallObserver(), $logger))->call($this->call(), static fn (array $data): array => []);
+            } catch (AiCallFailed) {
+            }
+
+            $levels[] = $logger->level;
+        }
+
+        self::assertSame([LogLevel::INFO, LogLevel::INFO, LogLevel::INFO, LogLevel::WARNING], $levels);
+    }
+
+    public function testTheCauseTheAiLayerGivesIsLoggedForTheDeveloper(): void
+    {
+        $logger = new class extends AbstractLogger {
+            /** @var list<array{string, string, array<string, mixed>}> */
+            public array $records = [];
+
+            public function log($level, \Stringable|string $message, array $context = []): void
+            {
+                $this->records[] = [(string) $level, (string) $message, $context];
+            }
+        };
+        $gateway = new ScriptedGateway([new AiProviderUnavailableException('main', false, 'The AI connection "main" failed: model refused')]);
+
+        try {
+            (new StructuredCaller($gateway, new CallObserver(), $logger))->call($this->call(), static fn (array $data): array => []);
+            self::fail('The failure must surface');
+        } catch (AiCallFailed) {
+        }
+
+        self::assertCount(1, $logger->records);
+        self::assertSame(LogLevel::WARNING, $logger->records[0][0]);
+        self::assertSame(self::USAGE, $logger->records[0][2]['usage']);
+        self::assertSame('The AI connection "main" failed: model refused', $logger->records[0][2]['cause']);
     }
 
     public function testAnExceptionOfTheSecondAttemptIsTranslatedToo(): void

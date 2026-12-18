@@ -19,6 +19,7 @@ use CatalogAssistant\Ai\StructuredCall;
 use CatalogAssistant\Ai\StructuredCaller;
 use CatalogAssistant\Ai\UntrustedText;
 use CatalogAssistant\Referential\ShopSnapshot;
+use CatalogAssistant\Writing\LanguageName;
 use Thelia\Domain\Ai\AiAudience;
 use Thelia\Domain\Ai\AiCapability;
 use Thelia\Domain\Ai\AiTier;
@@ -62,7 +63,7 @@ final readonly class FileAnalyzer
         - ignore: a column the import should not read (you may leave it out)
         A field is mapped once, per language, except feature and attribute. "name" is for feature and attribute only; "locale" only for texts, features and attributes.
 
-        Rules. A rule cleans the values of a column before the import. Each rule is an object with "type", "column", optionally "target" (the column it writes, by default the same), and the keys of its type:
+        Rules. A rule cleans the values of a column before the import. Write each rule in "rule" as a JSON object, as text (like {"type":"unit","column":"Weight","from":"g","to":"kg"}), with "type", "column", optionally "target" (the column it writes, by default the same), and the keys of its type:
         - coefficient: "factor", "ending" (like 0.90), "decimals". Never invent a margin: only propose it when the files make it obvious, otherwise leave it to the merchant.
         - unit: "from", "to" among g, kg, mg, mm, cm, m, ml, cl, l
         - map: "values", a table old value to new value
@@ -94,7 +95,7 @@ final readonly class FileAnalyzer
      * @throws \CsvImporter\Reader\UnreadableFileException
      * @throws \InvalidArgumentException                   no file, or too many
      */
-    public function analyse(string $modelName, array $files, ShopSnapshot $shop, string $locale, float $threshold = 0.8, array $exclusions = []): FileAnalysis
+    public function analyse(string $modelName, array $files, ShopSnapshot $shop, string $locale, float $threshold = 0.8, array $exclusions = [], ?string $reasonLocale = null): FileAnalysis
     {
         if ([] === $files || \count($files) > AnalysisBounds::MAXIMUM_FILES) {
             throw new \InvalidArgumentException(\sprintf('A deposit holds 1 to %d files.', AnalysisBounds::MAXIMUM_FILES));
@@ -118,7 +119,7 @@ final readonly class FileAnalyzer
             new StructuredCall(
                 self::USAGE,
                 self::SYSTEM,
-                \sprintf('Analyse the %d supplier file(s) of the documents. Write every reason in the language %s.', \count($files), $locale),
+                \sprintf('Analyse the %d supplier file(s) of the documents. Write every reason in the language %s.', \count($files), LanguageName::of($reasonLocale ?? $locale)),
                 array_values(array_filter($contents, static fn (?UntrustedContent $content): bool => null !== $content)),
                 AnalysisSchemas::fileAnalysis(),
                 AnalysisBounds::ANALYSIS_OUTPUT_TOKENS,

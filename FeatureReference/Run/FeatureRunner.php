@@ -25,6 +25,7 @@ use CatalogAssistant\Model\FeatureRun;
 use CatalogAssistant\Supplier\InvalidSupplierModel;
 use CatalogAssistant\Supplier\SupplierModelRepository;
 use CsvImporter\Reader\UnreadableFileException;
+use Thelia\Model\AdminQuery;
 
 /**
  * Prepares the feature reference of the model of a run, from the files of its deposit: the same preparation the merchant
@@ -115,13 +116,25 @@ final readonly class FeatureRunner
         $this->observer->arm(fn () => $this->runs->beat($run));
 
         try {
-            $stored = $this->service->prepare($model, $deposit->paths(), $locales, $table, $names);
+            $stored = $this->service->prepare($model, $deposit->paths(), $locales, $table, $names, $this->reasonLocaleOf($run));
         } finally {
             $this->observer->disarm();
         }
 
         $this->runs->finish($run, $stored->id);
         $this->tables->discard($table);
+    }
+
+    /**
+     * The reasons are written in the language of the admin who started the preparation; the shop language when there is
+     * none or when his account has none.
+     */
+    private function reasonLocaleOf(FeatureRun $run): ?string
+    {
+        $adminId = $run->getAdminId();
+        $locale = null === $adminId ? null : AdminQuery::create()->findPk($adminId)?->getLocale();
+
+        return null === $locale || '' === $locale ? null : $locale;
     }
 
     /**

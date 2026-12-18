@@ -12,8 +12,10 @@
 {% block screen_content %}
     <p class="mb-3" data-testid="catalog-assistant-features-summary">
         <strong class="text-break" data-testid="catalog-assistant-features-model">{{ model.name }}</strong>
-        · <span data-testid="catalog-assistant-features-kept">{{ '%count% feature(s) kept'|trans({'%count%': kept_features}, domain) }}</span>
-        · <span data-testid="catalog-assistant-features-dropped">{{ '%count% feature(s) left out'|trans({'%count%': dropped_features}, domain) }}</span>
+        {% if kept_features + dropped_features > 0 %}
+            · <span data-testid="catalog-assistant-features-kept">{{ '%count% feature(s) kept'|trans({'%count%': kept_features}, domain) }}</span>
+            · <span data-testid="catalog-assistant-features-dropped">{{ '%count% feature(s) left out'|trans({'%count%': dropped_features}, domain) }}</span>
+        {% endif %}
     </p>
 
     {% if preparation is not null and preparation.status != 'done' %}
@@ -170,7 +172,11 @@
                             {% endif %}
                         </div>
                     {% else %}
-                        <div class="list-group-item text-muted" data-testid="catalog-assistant-features-empty">{{ 'The proposal holds nothing new to decide.'|trans({}, domain) }}</div>
+                        {% if has_feature_source %}
+                            <div class="list-group-item text-muted" data-testid="catalog-assistant-features-empty">{{ 'The proposal holds nothing new to decide.'|trans({}, domain) }}</div>
+                        {% else %}
+                            <div class="list-group-item text-muted" data-testid="catalog-assistant-features-no-source">{{ 'No column of the files is marked as a feature: there is nothing to propose.'|trans({}, domain) }}</div>
+                        {% endif %}
                     {% endfor %}
                 </div>
             </div>

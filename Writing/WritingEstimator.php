@@ -49,19 +49,30 @@ final readonly class WritingEstimator
     public function estimate(int $supplierModelId, array $extraLocales): WritingEstimate
     {
         $model = $this->models->find($supplierModelId) ?? throw new WritingRefused('This supplier model does not exist.');
-        $waiting = $this->sheets->waitingFor($supplierModelId);
-        $sheets = \count($waiting);
+        $waiting = $this->sheets->waitingByKind($supplierModelId, $extraLocales);
+        $toWrite = $waiting['write'];
         $mode = $model->writing->mode;
-        $writingUnits = WritingMode::Rewrite === $mode ? 1 : 0;
-        $translationUnits = \count($extraLocales) + (WritingMode::Translate === $mode ? 1 : 0);
+        $sheets = \count($toWrite) + \count($waiting['translate']);
 
-        $calls = (WritingMode::Verbatim === $mode ? 0 : (int) ceil($sheets / WritingRunner::WRITING_BATCH_SIZE))
-            + \count($extraLocales) * self::translationCalls($sheets);
+        // A sheet already written only pays for the languages it lacks; a sheet to write pays for the writing and every ticked language
+        $sheetsByLocale = array_fill_keys($extraLocales, \count($toWrite));
 
-        $cost = $this->cost($supplierModelId, $sheets, $writingUnits, $translationUnits);
+        foreach ($waiting['translate'] as $locales) {
+            foreach ($locales as $locale) {
+                ++$sheetsByLocale[$locale];
+            }
+        }
+
+        $writingUnits = WritingMode::Rewrite === $mode ? \count($toWrite) : 0;
+        $translationUnits = array_sum($sheetsByLocale) + (WritingMode::Translate === $mode ? \count($toWrite) : 0);
+
+        $calls = (WritingMode::Verbatim === $mode ? 0 : (int) ceil(\count($toWrite) / WritingRunner::WRITING_BATCH_SIZE))
+            + array_sum(array_map(static fn (int $count): int => self::translationCalls($count), $sheetsByLocale));
+
+        $cost = $this->cost($supplierModelId, $writingUnits, $translationUnits);
 
         if (null === $cost) {
-            $cost = $this->estimatedCost($model, $waiting, $extraLocales);
+            $cost = $this->estimatedCost($model, $toWrite, $sheetsByLocale);
 
             return new WritingEstimate($sheets, 1 + \count($extraLocales), $calls, $cost, null !== $cost);
         }
@@ -70,20 +81,20 @@ final readonly class WritingEstimator
     }
 
     /**
-     * @param list<int>    $waiting
-     * @param list<string> $extraLocales
+     * @param list<int>          $toWrite
+     * @param array<string, int> $sheetsByLocale the sheets to translate into each ticked language
      */
-    private function estimatedCost(SupplierModelDefinition $model, array $waiting, array $extraLocales): ?string
+    private function estimatedCost(SupplierModelDefinition $model, array $toWrite, array $sheetsByLocale): ?string
     {
-        $sheets = \count($waiting);
+        $sheets = \count($toWrite);
         $writingPrice = WritingMode::Verbatim === $model->writing->mode ? null : $this->prices->of(WritingMode::Rewrite === $model->writing->mode ? SheetAuthor::class : SheetTranslator::class);
-        $translationPrice = [] === $extraLocales ? null : $this->prices->of(SheetTranslator::class);
+        $translationPrice = [] === $sheetsByLocale ? null : $this->prices->of(SheetTranslator::class);
 
-        if ((WritingMode::Verbatim !== $model->writing->mode && null === $writingPrice) || ([] !== $extraLocales && null === $translationPrice)) {
+        if ((WritingMode::Verbatim !== $model->writing->mode && 0 < $sheets && null === $writingPrice) || ([] !== $sheetsByLocale && null === $translationPrice)) {
             return null;
         }
 
-        $sampleIds = \array_slice($waiting, 0, self::SAMPLE_SIZE);
+        $sampleIds = \array_slice($toWrite, 0, self::SAMPLE_SIZE);
         $characters = 0;
 
         foreach ($this->sheets->sourcesOf($sampleIds) as $source) {
@@ -92,20 +103,21 @@ final readonly class WritingEstimator
 
         $dataTokens = [] === $sampleIds ? 0 : (int) ceil($sheets * ($characters / \count($sampleIds)) / self::CHARACTERS_PER_TOKEN);
         $styleTokens = (int) ceil((mb_strlen($model->instruction) + array_sum(array_map('mb_strlen', $model->writing->examples))) / self::CHARACTERS_PER_TOKEN);
-        $answerTokens = $sheets * self::ANSWER_TOKENS_PER_SHEET;
         $total = '0';
 
-        if (null !== $writingPrice) {
+        if (null !== $writingPrice && 0 < $sheets) {
             $rewrite = WritingMode::Rewrite === $model->writing->mode;
             $calls = (int) ceil($sheets / WritingRunner::WRITING_BATCH_SIZE);
             $input = $dataTokens + $calls * (self::ENVELOPE_TOKENS_PER_CALL + ($rewrite ? $styleTokens : 0));
-            $total = bcadd($total, $this->priced($writingPrice, $input, $answerTokens), 10);
+            $total = bcadd($total, $this->priced($writingPrice, $input, $sheets * self::ANSWER_TOKENS_PER_SHEET), 10);
         }
 
-        if (null !== $translationPrice && [] !== $extraLocales) {
-            $calls = self::translationCalls($sheets);
-            $input = $answerTokens + $calls * self::ENVELOPE_TOKENS_PER_CALL;
-            $total = bcadd($total, bcmul((string) \count($extraLocales), $this->priced($translationPrice, $input, $answerTokens), 10), 10);
+        if (null !== $translationPrice) {
+            foreach ($sheetsByLocale as $count) {
+                $answerTokens = $count * self::ANSWER_TOKENS_PER_SHEET;
+                $input = $answerTokens + self::translationCalls($count) * self::ENVELOPE_TOKENS_PER_CALL;
+                $total = bcadd($total, $this->priced($translationPrice, $input, $answerTokens), 10);
+            }
         }
 
         return bcadd($total, '0.0000005', 6);
@@ -119,9 +131,13 @@ final readonly class WritingEstimator
         return bcdiv(bcadd(bcmul((string) $inputTokens, $price['input'], 10), bcmul((string) $outputTokens, $price['output'], 10), 10), '1000000', 10);
     }
 
-    private function cost(int $supplierModelId, int $sheets, int $writingUnits, int $translationUnits): ?string
+    /**
+     * @param int $writingUnits     the sheets to write
+     * @param int $translationUnits the translations of a sheet into a language
+     */
+    private function cost(int $supplierModelId, int $writingUnits, int $translationUnits): ?string
     {
-        if (0 === $sheets || 0 === $writingUnits + $translationUnits) {
+        if (0 === $writingUnits + $translationUnits) {
             return '0.000000';
         }
 
@@ -134,8 +150,8 @@ final readonly class WritingEstimator
         }
 
         $total = bcadd(
-            bcmul((string) ($sheets * $writingUnits), $writing ?? '0', 10),
-            bcmul((string) ($sheets * $translationUnits), $translation ?? '0', 10),
+            bcmul((string) $writingUnits, $writing ?? '0', 10),
+            bcmul((string) $translationUnits, $translation ?? '0', 10),
             10,
         );
 

@@ -147,6 +147,10 @@ final readonly class DepositImport
         if (!hash_equals((string) $deposit->simulationFingerprint, $this->fingerprint($deposit, $model))) {
             throw new DepositRefused('The files or the supplier model changed since the simulation: simulate again');
         }
+
+        if (!$this->jobs->writesAnything($simulation)) {
+            throw new DepositRefused('The simulation creates and updates nothing: there is nothing to import');
+        }
     }
 
     /**

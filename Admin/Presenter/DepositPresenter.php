@@ -145,7 +145,7 @@ final readonly class DepositPresenter
     }
 
     /**
-     * @return array{id: int, status: string, finished: bool, createdAt: ?\DateTimeInterface}|null
+     * @return array{id: int, status: string, finished: bool, createdAt: ?\DateTimeInterface, writes: bool, unchanged: int, failed: int}|null
      */
     private function job(?int $jobId): ?array
     {
@@ -155,7 +155,15 @@ final readonly class DepositPresenter
             return null;
         }
 
-        return ['id' => (int) $job->getId(), 'status' => $job->getStatus(), 'finished' => JobStatus::Done->value === $job->getStatus(), 'createdAt' => $job->getCreatedAt()];
+        return [
+            'id' => (int) $job->getId(),
+            'status' => $job->getStatus(),
+            'finished' => JobStatus::Done->value === $job->getStatus(),
+            'createdAt' => $job->getCreatedAt(),
+            'writes' => $this->jobs->writesAnything($job),
+            'unchanged' => (int) $job->getUnchangedRows(),
+            'failed' => (int) $job->getFailedRows(),
+        ];
     }
 
     /**

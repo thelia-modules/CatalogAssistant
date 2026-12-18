@@ -56,17 +56,18 @@ final readonly class FeatureReferenceProposer
     }
 
     /**
-     * @param list<string> $locales the default language of the shop first, then the languages ticked for the import
+     * @param list<string> $locales      the default language of the shop first, then the languages ticked for the import
+     * @param string|null  $reasonLocale the language the AI writes its reasons in; the default language of the shop when omitted
      *
      * @throws AiCallFailed        when the AI cannot give a usable answer: nothing is proposed
      * @throws InvalidMappingTable
      */
-    public function propose(SupplierModelDefinition $model, FeatureInventory $inventory, array $locales, ShopSnapshot $shop, ?MappingTable $mapping = null): FeatureProposal
+    public function propose(SupplierModelDefinition $model, FeatureInventory $inventory, array $locales, ShopSnapshot $shop, ?MappingTable $mapping = null, ?string $reasonLocale = null): FeatureProposal
     {
         $locales = $this->locales($locales);
         $default = $locales[0];
         $dictionary = $model->dictionaries['features'];
-        $run = new ProposalRun(bin2hex(random_bytes(8)));
+        $run = new ProposalRun(bin2hex(random_bytes(8)), $reasonLocale);
 
         $ordered = $inventory->byFrequency();
         $candidates = \array_slice($ordered, 0, Limits::FEATURES_PER_RUN);
@@ -379,7 +380,7 @@ final readonly class FeatureReferenceProposer
         ];
 
         $validator = new DecisionValidator($batch, $locales, $titles, $templateIds, $byTitle, $groups, $run->takenNames, $run->takenIds);
-        $data = $this->call(FeaturePrompts::DECISION_SYSTEM, FeaturePrompts::DECISION_INSTRUCTION, ['supplier-features' => $supplier, 'shop-reference' => $reference], FeatureSchemas::decision(), self::DECISION_OUTPUT_TOKENS, $validator, $run);
+        $data = $this->call(FeaturePrompts::decisionSystem($run->reasonLocale ?? $default), FeaturePrompts::DECISION_INSTRUCTION, ['supplier-features' => $supplier, 'shop-reference' => $reference], FeatureSchemas::decision(), self::DECISION_OUTPUT_TOKENS, $validator, $run);
 
         foreach ($data['features'] as $answer) {
             $feature = $batch[$answer['index']];

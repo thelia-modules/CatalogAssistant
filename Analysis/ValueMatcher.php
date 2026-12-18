@@ -19,6 +19,7 @@ use CatalogAssistant\Ai\StructuredCall;
 use CatalogAssistant\Ai\StructuredCaller;
 use CatalogAssistant\Ai\UntrustedText;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
+use CatalogAssistant\Writing\LanguageName;
 use Thelia\Domain\Ai\AiAudience;
 use Thelia\Domain\Ai\AiCapability;
 use Thelia\Domain\Ai\AiTier;
@@ -61,7 +62,7 @@ final readonly class ValueMatcher
      *
      * @throws AiCallFailed
      */
-    public function match(array $items, ShopIndex $shop, string $locale, SupplierModelDefinition $model): MatchOutcome
+    public function match(array $items, ShopIndex $shop, string $locale, SupplierModelDefinition $model, ?string $reasonLocale = null): MatchOutcome
     {
         $results = [];
         $cost = '0';
@@ -93,7 +94,7 @@ final readonly class ValueMatcher
                 new StructuredCall(
                     self::USAGE,
                     self::SYSTEM,
-                    \sprintf('Match the %d values of the documents. Write every reason in the language %s.', \count($batch), $locale),
+                    \sprintf('Match the %d values of the documents. Write every reason in the language %s.', \count($batch), LanguageName::of($reasonLocale ?? $locale)),
                     array_values($contents),
                     AnalysisSchemas::valueMatching(),
                     AnalysisBounds::MATCHING_OUTPUT_TOKENS,

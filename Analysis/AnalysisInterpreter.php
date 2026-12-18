@@ -357,8 +357,12 @@ final readonly class AnalysisInterpreter
         foreach ($items as $position => $item) {
             $at = \sprintf('rules[%d]', $position);
 
+            if (\is_array($item) && \is_string($item['rule'] ?? null)) {
+                $item['rule'] = self::decodedRule($item['rule']);
+            }
+
             if (!\is_array($item) || !\is_array($item['rule'] ?? null)) {
-                $errors[] = $at.': an object with a "rule"';
+                $errors[] = $at.': an object with a "rule", a JSON object written as text';
 
                 continue;
             }
@@ -852,5 +856,19 @@ final readonly class AnalysisInterpreter
         }
 
         return null;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private static function decodedRule(string $text): ?array
+    {
+        try {
+            $rule = json_decode($text, true, 8, \JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return null;
+        }
+
+        return \is_array($rule) && !array_is_list($rule) ? $rule : null;
     }
 }

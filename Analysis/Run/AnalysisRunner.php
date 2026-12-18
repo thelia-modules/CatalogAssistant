@@ -23,6 +23,7 @@ use CatalogAssistant\Deposit\Deposit;
 use CatalogAssistant\Deposit\DepositRepository;
 use CatalogAssistant\Model\AnalysisRun;
 use CsvImporter\Reader\UnreadableFileException;
+use Thelia\Model\Lang;
 
 /**
  * Analyses the files of the deposit of a run: a deposit of a known supplier gets its new values matched, an unknown one
@@ -98,13 +99,18 @@ final readonly class AnalysisRunner
         $this->runs->finish($run, $this->serializer->serialize($outcome), $this->recognisedModelOf($deposit, $outcome));
     }
 
-    private function analyse(Deposit $deposit, string $locale): AnalysisOutcome
+    /**
+     * The run keeps the language of the merchant who started it: the reasons are written in it. The shop is read in its own default language.
+     */
+    private function analyse(Deposit $deposit, string $reasonLocale): AnalysisOutcome
     {
+        $shopLocale = Lang::getDefaultLanguage()->getLocale();
+
         if (null !== $deposit->supplierModelId) {
-            return $this->analyzer->resolveNewValues($deposit->supplierModelId, $deposit->inputs(), $locale);
+            return $this->analyzer->resolveNewValues($deposit->supplierModelId, $deposit->inputs(), $shopLocale, $reasonLocale);
         }
 
-        return $this->analyzer->analyse((string) $deposit->modelName, $deposit->inputs(), $locale, $deposit->categoryExclusions);
+        return $this->analyzer->analyse((string) $deposit->modelName, $deposit->inputs(), $shopLocale, $deposit->categoryExclusions, $reasonLocale);
     }
 
     /**

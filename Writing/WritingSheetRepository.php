@@ -19,6 +19,9 @@ use CatalogAssistant\Model\WritingItemQuery;
 use CatalogAssistant\Model\WritingSheet;
 use CatalogAssistant\Model\WritingSheetQuery;
 use Propel\Runtime\ActiveQuery\Criteria;
+use Thelia\Model\Lang;
+use Thelia\Model\ProductI18nQuery;
+use Thelia\Model\ProductQuery;
 
 /**
  * What the supplier file said about each sheet the last time a model imported it, and the data the texts were
@@ -138,11 +141,31 @@ final readonly class WritingSheetRepository
     /**
      * The sheets of a model whose texts are not written from their current data, and that no waiting, paused or
      * running run already holds, by the order in which the files showed them. A run that says it runs but has not
-     * beaten for a long time (its worker died) holds nothing.
+     * beaten for a long time (its worker died) holds nothing. A sheet already written also waits when a ticked language
+     * has no title for its product yet: it only lacks that translation.
+     *
+     * @param list<string> $extraLocales the languages ticked besides the default one
      *
      * @return list<int> product ids
      */
-    public function waitingFor(int $supplierModelId): array
+    public function waitingFor(int $supplierModelId, array $extraLocales = []): array
+    {
+        $waiting = $this->waitingByKind($supplierModelId, $extraLocales);
+        $ids = [...$waiting['write'], ...array_keys($waiting['translate'])];
+        sort($ids);
+
+        return $ids;
+    }
+
+    /**
+     * What waitingFor lists, told apart by what each sheet will cost: the sheets to write (and translate into every
+     * ticked language), and the sheets already written that only lack some ticked languages.
+     *
+     * @param list<string> $extraLocales the languages ticked besides the default one
+     *
+     * @return array{write: list<int>, translate: array<int, list<string>>} product ids to write; languages still to translate by product id
+     */
+    public function waitingByKind(int $supplierModelId, array $extraLocales = []): array
     {
         $held = WritingItemQuery::create()
             ->filterByStatus(WritingItemStatus::Pending->value)
@@ -159,14 +182,165 @@ final readonly class WritingSheetRepository
 
         $query = WritingSheetQuery::create()
             ->filterBySupplierModelId($supplierModelId)
-            ->where('(catalog_assistant_writing_sheet.written_fingerprint IS NULL OR catalog_assistant_writing_sheet.written_fingerprint <> catalog_assistant_writing_sheet.source_fingerprint)')
             ->orderById();
 
         if ([] !== $held) {
             $query->filterByProductId($held, Criteria::NOT_IN);
         }
 
-        return array_map('intval', $query->select('ProductId')->find()->toArray());
+        $write = [];
+        $written = [];
+
+        foreach ($query->select(['ProductId', 'WrittenFingerprint', 'SourceFingerprint'])->find()->toArray() as $sheet) {
+            if ($sheet['WrittenFingerprint'] === $sheet['SourceFingerprint']) {
+                $written[] = (int) $sheet['ProductId'];
+            } else {
+                $write[] = (int) $sheet['ProductId'];
+            }
+        }
+
+        sort($write);
+        $translate = $this->lackingALanguage($written, $extraLocales);
+        ksort($translate);
+
+        return ['write' => $write, 'translate' => $translate];
+    }
+
+    /**
+     * Among the sheets already written, those that lack a text in one of the languages (see missingTexts), unless the
+     * last writing of the sheet was refused for those very texts and nothing it was refused for has changed: asking
+     * for the translation again would pay for a text the writer refuses again.
+     *
+     * @param list<int>    $productIds
+     * @param list<string> $locales
+     *
+     * @return array<int, list<string>> the languages each of these products still lacks, by product id
+     */
+    private function lackingALanguage(array $productIds, array $locales): array
+    {
+        if ([] === $productIds || [] === $locales) {
+            return [];
+        }
+
+        $default = Lang::getDefaultLanguage()->getLocale();
+        $lacking = [];
+
+        foreach (array_chunk($productIds, 500) as $chunk) {
+            $inDefault = $this->heldTexts($chunk, $default);
+            $missing = [];
+
+            foreach ($locales as $locale) {
+                $held = $this->heldTexts($chunk, $locale);
+
+                foreach ($chunk as $productId) {
+                    $absent = self::absent($inDefault[$productId] ?? [], $held[$productId] ?? []);
+
+                    if ([] !== $absent) {
+                        $missing[$productId][$locale] = $absent;
+                    }
+                }
+            }
+
+            $refused = $this->refusedTexts(array_keys($missing));
+
+            foreach ($missing as $productId => $absentByLocale) {
+                foreach ($absentByLocale as $locale => $absent) {
+                    if ([] !== array_diff($absent, $refused[$productId][$locale] ?? [])) {
+                        $lacking[$productId][] = (string) $locale;
+                    }
+                }
+            }
+        }
+
+        return $lacking;
+    }
+
+    /**
+     * The texts a sheet lacks in a language: the title when the language has none, and each text the default language
+     * holds that the language does not (the short and long descriptions and the texts for search engines).
+     *
+     * @return list<string> fields
+     */
+    public function missingTexts(int $productId, string $locale): array
+    {
+        return self::absent($this->heldTexts([$productId], Lang::getDefaultLanguage()->getLocale())[$productId] ?? [], $this->heldTexts([$productId], $locale)[$productId] ?? []);
+    }
+
+    /**
+     * @param list<string> $inDefault fields the default language holds
+     * @param list<string> $held      fields the language holds
+     *
+     * @return list<string>
+     */
+    private static function absent(array $inDefault, array $held): array
+    {
+        $absent = [];
+
+        foreach (SheetTexts::FIELDS as $field) {
+            if (!\in_array($field, $held, true) && (SheetTexts::TITLE === $field || \in_array($field, $inDefault, true))) {
+                $absent[] = $field;
+            }
+        }
+
+        return $absent;
+    }
+
+    /**
+     * @param list<int> $productIds
+     *
+     * @return array<int, list<string>> the fields that hold a text in the language, by product id
+     */
+    private function heldTexts(array $productIds, string $locale): array
+    {
+        $held = [];
+        $columns = [SheetTexts::TITLE => 'Title', SheetTexts::CHAPO => 'Chapo', SheetTexts::DESCRIPTION => 'Description', SheetTexts::META_TITLE => 'MetaTitle', SheetTexts::META_DESCRIPTION => 'MetaDescription'];
+
+        foreach (ProductI18nQuery::create()->filterById($productIds, Criteria::IN)->filterByLocale($locale)->select(['Id', ...array_values($columns)])->find()->toArray() as $row) {
+            $held[(int) $row['Id']] = array_keys(array_filter($columns, static fn (string $column): bool => '' !== (string) $row[$column]));
+        }
+
+        return $held;
+    }
+
+    /**
+     * The texts the last writing of each product refused, by language, that it still refuses: the sheet was written, so
+     * its data has not changed since, and a product with no category still has none.
+     *
+     * @param list<int> $productIds
+     *
+     * @return array<int, array<string, list<string>>> fields by language by product id
+     */
+    private function refusedTexts(array $productIds): array
+    {
+        if ([] === $productIds) {
+            return [];
+        }
+
+        $latest = [];
+
+        foreach (WritingItemQuery::create()->filterByProductId($productIds, Criteria::IN)->orderById(Criteria::DESC)->select(['ProductId', 'Kept'])->find()->toArray() as $item) {
+            $latest[(int) $item['ProductId']] ??= $item['Kept'];
+        }
+
+        $refused = [];
+
+        foreach ($latest as $productId => $kept) {
+            if (null === $kept) {
+                continue;
+            }
+
+            foreach (json_decode($kept, true, 4, \JSON_THROW_ON_ERROR) as $locale => $fields) {
+                foreach ($fields as $field => $reason) {
+                    if (ProductTextWriter::NO_CATEGORY === $reason && 0 !== (ProductQuery::create()->findPk($productId)?->getDefaultCategoryId() ?? 0)) {
+                        continue;
+                    }
+
+                    $refused[$productId][(string) $locale][] = (string) $field;
+                }
+            }
+        }
+
+        return $refused;
     }
 
     public function markWritten(int $productId, string $fingerprint): void

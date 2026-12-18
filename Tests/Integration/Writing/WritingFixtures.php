@@ -86,6 +86,7 @@ trait WritingFixtures
                 'Désignation' => ['field' => 'title', 'locale' => 'fr_FR'],
                 'Description' => ['field' => 'description', 'locale' => 'fr_FR'],
                 'Prix' => ['field' => 'price'],
+                'Poids (g)' => ['field' => 'weight'],
                 'Taille' => ['field' => 'attribute', 'name' => 'Taille'],
             ],
             'rules' => [],

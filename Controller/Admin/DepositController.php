@@ -42,6 +42,7 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
+use Thelia\Core\HttpFoundation\Session\Session;
 use Thelia\Core\Security\AccessManager;
 use Thelia\Model\Lang;
 
@@ -104,9 +105,15 @@ final readonly class DepositController
 
         $submission = (string) $request->request->get('submission', '');
 
-        // The same form sent twice (a double click without script) leads to the deposit the first send made
-        if (!$this->wantsJson($request) && null !== ($made = $this->submissions->depositOf($request, $submission)) && $this->deposits->find($made) instanceof Deposit) {
-            return new RedirectResponse($this->urls->generate('catalogassistant.deposit.show', ['id' => $made]));
+        // The same form sent twice (a double click without script, or a first packet sent again because its answer was lost) leads to the deposit the first send made, when it sends the same files
+        if (null !== ($made = $this->submissions->depositOf($request, $submission)) && ($existing = $this->deposits->find($made)) instanceof Deposit) {
+            if (!$this->store->holdsAll($existing->id, $this->uploadedFiles($request))) {
+                return $this->refused($request, 'catalogassistant.deposit.show', ['id' => $existing->id], 'This form already made a deposit with other files: add these files from the page of that deposit', [], Response::HTTP_CONFLICT);
+            }
+
+            return $this->wantsJson($request)
+                ? $this->accepted($existing->id, \count($existing->files), \count($existing->files), 0)
+                : new RedirectResponse($this->urls->generate('catalogassistant.deposit.show', ['id' => $made]));
         }
 
         $supplier = (string) $request->request->get('supplier', '');
@@ -117,20 +124,18 @@ final readonly class DepositController
             return $this->refused($request, 'catalogassistant.deposit.new', [], 'Choose a known supplier or give the name of a new one');
         }
 
-        $guarded = !$this->wantsJson($request);
-
-        if ($guarded && !$this->submissions->reserve($request, $submission)) {
+        if (!$this->submissions->reserve($request, $submission)) {
             return $this->refused($request, 'catalogassistant.deposit.new', [], 'These files are already being deposited: wait a moment, or reload the page to send them again', [], Response::HTTP_CONFLICT);
         }
 
         try {
             $deposit = $this->store->store($this->uploadedFiles($request), $modelId, $name, $this->access->adminId());
         } catch (DepositRefused $refused) {
-            $this->giveBack($request, $submission, $guarded);
+            $this->submissions->release($request, $submission);
 
             return $this->refused($request, 'catalogassistant.deposit.new', [], $refused->getMessage(), $refused->parameters);
         } catch (\Throwable $failure) {
-            $this->giveBack($request, $submission, $guarded);
+            $this->submissions->release($request, $submission);
 
             throw $failure;
         }
@@ -260,7 +265,7 @@ final readonly class DepositController
                 $run = $this->analyses->latestOfDeposit($id) ?? throw new AnalysisRefused('There is no analysis with this number.');
                 $started = $this->analyses->resume($run->runId);
             } else {
-                $started = $this->analyses->launch($id, Lang::getDefaultLanguage()->getLocale(), $this->access->adminId(), $this->exclusionsOf($deposit, $request))->started;
+                $started = $this->analyses->launch($id, $this->adminLocale($request), $this->access->adminId(), $this->exclusionsOf($deposit, $request))->started;
             }
         } catch (TooManyExclusions $tooMany) {
             return $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], TooManyExclusions::TEMPLATE, $tooMany->parameters);
@@ -340,6 +345,16 @@ final readonly class DepositController
     }
 
     /**
+     * The language the merchant reads the back office in: the analysis writes its reasons in it.
+     */
+    private function adminLocale(Request $request): string
+    {
+        $session = $request->hasSession() ? $request->getSession() : null;
+
+        return $session instanceof Session ? $session->getAdminLang()->getLocale() : Lang::getDefaultLanguage()->getLocale();
+    }
+
+    /**
      * The categories the merchant keeps out of the analysis of a new supplier, when the form says them (a form that
      * leaves the choice out keeps what the deposit holds). A deposit of a known supplier keeps the exclusions of its model.
      *
@@ -378,13 +393,6 @@ final readonly class DepositController
     private function wantsJson(Request $request): bool
     {
         return str_contains((string) $request->headers->get('Accept', ''), 'application/json');
-    }
-
-    private function giveBack(Request $request, string $submission, bool $guarded): void
-    {
-        if ($guarded) {
-            $this->submissions->release($request, $submission);
-        }
     }
 
     /**

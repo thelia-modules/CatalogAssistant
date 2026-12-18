@@ -85,6 +85,34 @@ final class WritingEstimateTest extends IntegrationTestCase
         self::assertSame('0.026000', $this->launcher(new RecordingBus())->estimate($model->id, ['de_DE'])->cost);
     }
 
+    public function testATranslationOfSheetsAlreadyWrittenIsEstimatedAsTranslationOnly(): void
+    {
+        $model = $this->supplierModel();
+        $sheets = new \CatalogAssistant\Writing\WritingSheetRepository();
+        $costs = new WritingCostRepository();
+        $costs->record($model->id, WritingCostRepository::WRITING, 2, '0.004000');
+        $costs->record($model->id, WritingCostRepository::TRANSLATION, 2, '0.002000');
+
+        for ($number = 1; $number <= 10; ++$number) {
+            $id = $this->importRow('S'.$number, ['Désignation' => 'Source '.$number, 'Taille' => 'M']);
+            $sheets->markWritten($id, $sheets->find($id)->getSourceFingerprint());
+        }
+
+        $estimate = $this->launcher(new RecordingBus())->estimate($model->id, ['de_DE']);
+
+        self::assertSame(10, $estimate->sheets);
+        self::assertSame('0.010000', $estimate->cost, 'ten translations at 0.001, no writing');
+        self::assertSame(2, $estimate->calls, 'two calls of five sheets to translate, none to write');
+
+        $this->importRow('N1', ['Désignation' => 'Source N1', 'Taille' => 'M']);
+        $this->importRow('N2', ['Désignation' => 'Source N2', 'Taille' => 'M']);
+        $mixed = $this->launcher(new RecordingBus())->estimate($model->id, ['de_DE']);
+
+        self::assertSame(12, $mixed->sheets);
+        self::assertSame('0.016000', $mixed->cost, 'two sheets written at 0.002 and translated, ten sheets translated, at 0.001');
+        self::assertSame(4, $mixed->calls, 'one call to write the two new sheets, three to translate the twelve sheets');
+    }
+
     public function testAKindThatWasNeverCalledTakesTheMeanOfAllTheCalls(): void
     {
         $model = $this->supplierModel();

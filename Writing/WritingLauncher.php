@@ -58,7 +58,7 @@ final readonly class WritingLauncher
         }
 
         $locales = $this->checkedLocales($extraLocales);
-        $run = $this->runs->create($supplierModelId, $locales, $this->sheets->waitingFor($supplierModelId), $adminId);
+        $run = $this->runs->create($supplierModelId, $locales, $this->sheets->waitingFor($supplierModelId, $locales), $adminId);
         $started = WritingStatus::Done->value === $run->getStatus() || $this->dispatch($run->getId());
 
         return new WritingLaunch($this->progressOf($run->getId()), $started);

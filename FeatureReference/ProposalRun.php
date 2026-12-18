@@ -40,7 +40,7 @@ final class ProposalRun
 
     public int $calls = 0;
 
-    public function __construct(public readonly string $correlationId)
+    public function __construct(public readonly string $correlationId, public readonly ?string $reasonLocale = null)
     {
     }
 

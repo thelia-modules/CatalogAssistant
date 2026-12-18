@@ -17,8 +17,9 @@ namespace CatalogAssistant\Analysis;
 use Thelia\Domain\Ai\AiOutputSchema;
 
 /**
- * The JSON schemas of the two answers the module asks for. The rules are free objects (their keys depend on their
- * type), so the first schema is not a strict one; the code checks every rule itself.
+ * The JSON schemas of the two answers the module asks for. The rules have free keys (they depend on their type), which
+ * strict structured output refuses: a rule travels as a JSON object written as text, and the code decodes and checks every
+ * rule itself.
  */
 final readonly class AnalysisSchemas
 {
@@ -41,7 +42,7 @@ final readonly class AnalysisSchemas
                 'valueColumn' => $nullableText,
                 'keep' => ['type' => ['array', 'null'], 'items' => $text],
             ])],
-            'decimalSeparator' => ['type' => ['string', 'null'], 'enum' => ['.', ',', null]],
+            'decimalSeparator' => ['anyOf' => [['type' => 'string', 'enum' => ['.', ',']], ['type' => 'null']]],
             'columns' => ['type' => 'array', 'items' => $object([
                 'column' => $text,
                 'field' => $text,
@@ -52,8 +53,10 @@ final readonly class AnalysisSchemas
             ])],
             'rules' => ['type' => 'array', 'items' => [
                 'type' => 'object',
-                'properties' => ['rule' => ['type' => 'object'], 'certainty' => $certainty, 'reason' => $text],
+                // Strict structured output refuses an object of free keys: the rule travels as a JSON object written as text.
+                'properties' => ['rule' => $text, 'certainty' => $certainty, 'reason' => $text],
                 'required' => ['rule', 'certainty', 'reason'],
+                'additionalProperties' => false,
             ]],
             'grouping' => ['type' => ['object', 'null'], 'properties' => [
                 'parentColumn' => $nullableText,

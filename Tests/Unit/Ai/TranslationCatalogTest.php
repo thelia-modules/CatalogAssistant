@@ -26,6 +26,7 @@ final class TranslationCatalogTest extends TestCase
         '. Answer again with the whole corrected result.',
         'The module does not stream.',
         'No scripted response left.',
+        'Catalog assistant: the AI call of the usage "{usage}" failed: {cause}',
     ];
 
     public function testEveryMessageTheAiLayerCanShowIsTranslatedInBothLocales(): void

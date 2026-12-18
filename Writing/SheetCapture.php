@@ -35,6 +35,9 @@ final class SheetCapture implements EventSubscriberInterface, ResetInterface
     private const IGNORED_FIELDS = ['reference', 'product_reference', 'price', 'promo_price', 'stock', 'ean', 'image'];
     private const MAXIMUM_CELL_LENGTH = 4000;
 
+    /** The catalogue keeps the weight in kilograms, whatever the header of the file says: the AI reads it under this name */
+    public const WEIGHT_HEADER = 'Weight (kg)';
+
     /** @var array<int, SupplierModelDefinition|null> */
     private array $models = [];
 
@@ -78,7 +81,7 @@ final class SheetCapture implements EventSubscriberInterface, ResetInterface
                 continue;
             }
 
-            $useful[(string) $header] = true;
+            $useful[(string) $header] = 'weight' === $field ? self::WEIGHT_HEADER : (string) $header;
 
             $locale = $target['locale'] ?? null;
 
@@ -97,7 +100,7 @@ final class SheetCapture implements EventSubscriberInterface, ResetInterface
             $value = trim((string) $value);
 
             if ('' !== $value && isset($useful[(string) $header])) {
-                $cells[(string) $header] = mb_substr($value, 0, self::MAXIMUM_CELL_LENGTH);
+                $cells[$useful[(string) $header]] = mb_substr($value, 0, self::MAXIMUM_CELL_LENGTH);
             }
         }
 

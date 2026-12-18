@@ -32,6 +32,7 @@ use CatalogAssistant\Tests\Integration\Writing\RecordingBus;
 use CatalogAssistant\Tests\Unit\Analysis\FileAnalyzerTest;
 use Thelia\Domain\Ai\Exception\AiBudgetExceededException;
 use Thelia\Domain\Ai\Exception\InactiveAiUsageException;
+use Thelia\Model\Lang;
 use Thelia\Test\IntegrationTestCase;
 
 final class AnalysisRunnerTest extends IntegrationTestCase
@@ -85,7 +86,8 @@ final class AnalysisRunnerTest extends IntegrationTestCase
         self::assertSame([], $progress->outcome['candidates']);
         self::assertSame('0.021000', $progress->outcome['cost']);
         self::assertSame(2, $progress->outcome['requests']);
-        self::assertSame([0, 0, 0], [$progress->outcome['appliedWithoutQuestion'], $progress->outcome['deferredReferences'], $progress->outcome['deferredValues']]);
+        // the family "CASQUES JET" was matched with certainty: taken without a question, and counted
+        self::assertSame([1, 0, 0], [$progress->outcome['appliedWithoutQuestion'], $progress->outcome['deferredReferences'], $progress->outcome['deferredValues']]);
         self::assertSame(
             ['status', 'modelId', 'seriesId', 'candidates', 'cost', 'requests', 'appliedWithoutQuestion', 'deferredReferences', 'deferredValues'],
             array_keys($progress->outcome),
@@ -245,18 +247,22 @@ final class AnalysisRunnerTest extends IntegrationTestCase
         self::assertSame(1, $progress->outcome['requests']);
     }
 
-    public function testTheLanguageOfTheRunIsTheOneTheAnalysisWorksIn(): void
+    public function testTheReasonsAreWrittenInTheLanguageOfTheRunAndTheShopIsReadInItsOwn(): void
     {
         $acme = $this->saveAcme();
         $deposit = $this->storeDeposit($this->deposit([...$this->knownLines(), ...$this->blousons(12)]), $acme->id);
-        $runId = $this->queued((int) $deposit->getId(), 'en_US');
+        $runId = $this->queued((int) $deposit->getId(), 'es_ES');
         $gateway = new ScriptedGateway([self::matchesAnswer([['id' => 1, 'target' => 'Blousons zz > Hiver zz', 'alternatives' => [], 'certainty' => 0.6, 'reason' => 'Winter jackets']])]);
 
         $this->runner($gateway)->run($runId);
 
         $series = (new SeriesRepository())->find($this->progressOf($runId)->outcome['seriesId']);
+        $request = $gateway->requests[0];
+        $settings = implode("\n", array_map(static fn ($content): string => $content->content, $request->untrustedContents));
 
-        self::assertSame('en_US', $series->locale);
+        self::assertSame(Lang::getDefaultLanguage()->getLocale(), $series->locale, 'the shop is read in its default language');
+        self::assertStringContainsString('Write every reason in the language Spanish (es_ES).', $request->messages[0]->content);
+        self::assertStringContainsString('Language of the shop: '.Lang::getDefaultLanguage()->getLocale(), $settings);
     }
 
     public function testABudgetRefusalGivesTheMessageOfTheBudget(): void

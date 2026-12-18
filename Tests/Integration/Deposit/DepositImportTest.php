@@ -33,6 +33,7 @@ use CatalogAssistant\Tests\Unit\Supplier\SupplierModelDefinitionTest;
 use CsvImporter\Admin\ImageArchiveExtractor;
 use CsvImporter\Admin\JobStarter;
 use CsvImporter\Admin\UploadStore;
+use CsvImporter\Image\ImagePass;
 use CsvImporter\Job\ImportJobRepository;
 use CsvImporter\Job\JobStatus;
 use CsvImporter\Mapping\MappingValidator;
@@ -41,6 +42,7 @@ use CsvImporter\Model\CsvImporterJobQuery;
 use CsvImporter\Parsing\NumberParser;
 use CsvImporter\Profile\ProfileRepository;
 use CsvImporter\Reader\ReaderFactory;
+use CsvImporter\Report\ReportMessage;
 use CsvImporter\Rule\RuleSetFactory;
 use Thelia\Model\Lang;
 
@@ -102,9 +104,9 @@ final class DepositImportTest extends DepositTestCase
         );
     }
 
-    private function finish(CsvImporterJob $job, JobStatus $status = JobStatus::Done): void
+    private function finish(CsvImporterJob $job, JobStatus $status = JobStatus::Done, int $created = 1): void
     {
-        $job->setStatus($status->value)->save();
+        $job->setStatus($status->value)->setCreatedRows($created)->save();
     }
 
     private function assertRefused(string $message, callable $action): void
@@ -265,6 +267,38 @@ final class DepositImportTest extends DepositTestCase
 
         $this->assertRefused('This deposit has not been simulated: simulate it first', fn () => $this->importer()->import($deposit->id, 3));
         self::assertNull($this->fresh($deposit)->importJobId);
+    }
+
+    public function testASimulationThatCreatesAndUpdatesNothingIsNotImported(): void
+    {
+        $deposit = $this->deposited();
+        $job = $this->importer()->simulate($deposit->id, 3)['job'];
+        $this->finish($job, JobStatus::Done, 0);
+
+        $this->assertRefused('The simulation creates and updates nothing: there is nothing to import', fn () => $this->importer()->import($deposit->id, 3));
+    }
+
+    public function testASimulationThatOnlyAddsImagesIsImported(): void
+    {
+        $deposit = $this->deposited();
+        $job = $this->importer()->simulate($deposit->id, 3)['job'];
+        $this->finish($job, JobStatus::Done, 0);
+        (new ImportJobRepository())->addLine($job, 0, 'info', null, new ReportMessage('Images: %remote addresses would be downloaded, %refused refused', ['%remote' => '1', '%refused' => '0', ImagePass::TO_WRITE => '1']));
+
+        $launched = $this->importer()->import($deposit->id, 3);
+
+        self::assertTrue($launched['started'], 'the images the file gives are written by the import');
+    }
+
+    public function testASimulationThatWritesNothingIsRefusedAfterTheChecksOfTheFilesAndTheModel(): void
+    {
+        $deposit = $this->deposited();
+        $job = $this->importer()->simulate($deposit->id, 3)['job'];
+        $this->finish($job, JobStatus::Done, 0);
+        $model = (new SupplierModelRepository())->find($deposit->supplierModelId);
+        (new SupplierModelRepository())->save($model->withChanges(['instruction' => 'Changed after the simulation']));
+
+        $this->assertRefused('The files or the supplier model changed since the simulation: simulate again', fn () => $this->importer()->import($deposit->id, 3));
     }
 
     public function testASimulationThatIsNotDoneIsNotEnough(): void

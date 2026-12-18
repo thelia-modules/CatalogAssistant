@@ -95,10 +95,22 @@ final class SheetAuthorTest extends TestCase
         }
 
         self::assertSame('Write the sheets of the products numbered 3, 5.', $request->messages[0]->content);
-        self::assertStringContainsString('locale fr_FR', $request->system);
+        self::assertStringContainsString('Write every text in French (fr_FR), all of it', $request->system);
         self::assertStringContainsString('65 characters at most', $request->system);
         self::assertStringContainsString('155 characters at most', $request->system);
         self::assertStringContainsString('never add a feature', $request->system);
+    }
+
+    public function testTheInstructionsNameTheLanguageAndForbidAnInventedNumberAndGiveTheUnitOfTheWeight(): void
+    {
+        $gateway = new ScriptedGateway([ScriptedGateway::structured($this->answer([1]), '0.001')]);
+        $this->author($gateway)->author($this->sheets(1), $this->model(), 'fr_FR');
+        $system = $gateway->requests[0]->system;
+
+        self::assertStringContainsString('translate the values of the data (colours, materials, genders', $system, 'the values of the file are written in the language of the text');
+        self::assertStringContainsString('A number inside a name or a designation (a model number, a size code, a reference) is a code, never a quantity', $system);
+        self::assertStringContainsString('The line "Weight (kg)"', $system);
+        self::assertStringContainsString('with the unit kg', $system);
     }
 
     public function testTheGuideAndTheExamplesOfTheMerchantAreDocumentsAndTheDefaultStyleIsUsedWithoutGuide(): void

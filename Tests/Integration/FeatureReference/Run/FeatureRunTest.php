@@ -55,6 +55,7 @@ use Thelia\Domain\Ai\AiResponse;
 use Thelia\Domain\Ai\Exception\AiBudgetExceededException;
 use Thelia\Model\Feature;
 use Thelia\Model\Lang;
+use Thelia\Test\FixtureFactory;
 use Thelia\Test\IntegrationTestCase;
 
 /**
@@ -325,6 +326,18 @@ final class FeatureRunTest extends IntegrationTestCase
         self::assertNotNull($done->proposalId);
         self::assertNotNull(FeatureReferenceProposalQuery::create()->findPk($done->proposalId));
         self::assertCount(2, $gateway->requests, 'one call decides, one translates');
+    }
+
+    public function testTheReasonsAreAskedInTheLanguageOfTheAdminWhoStartedThePreparation(): void
+    {
+        $admin = (new FixtureFactory($this->getPropelConnection()))->admin(['locale' => 'es_ES']);
+        $model = $this->savedModel();
+        $progress = $this->launcher()->launch($model->id, $this->deposit($model)->getId(), [], (int) $admin->getId());
+        $gateway = new ScriptedGateway($this->answers());
+
+        $this->runner($gateway)->run($progress->runId);
+
+        self::assertStringContainsString('Write the reason of every feature in Spanish (es_ES).', $gateway->requests[0]->system);
     }
 
     public function testTheTableOfTheRunReachesThePreparationAndIsRemovedOnceUsed(): void

@@ -66,7 +66,7 @@ final class SheetTranslatorTest extends TestCase
         self::assertSame(['sheet 3', 'sheet 5'], array_map(static fn ($content): ?string => $content->reference, $request->untrustedContents));
         self::assertSame("title: Casque\nchapo: Court\ndescription: <p>Long</p>\nmeta_title: Casque jet\nmeta_description: Un casque", $request->untrustedContents[0]->content);
         self::assertSame("title: Gant\ndescription: <p>Gant</p>", $request->untrustedContents[1]->content);
-        self::assertStringContainsString('from the locale fr_FR into the locale de_DE', $request->system);
+        self::assertStringContainsString('from French (fr_FR) into German (de_DE)', $request->system);
         self::assertStringNotContainsString('Casque', $request->system.$request->messages[0]->content);
         self::assertSame('Translate the sheets of the products numbered 3, 5.', $request->messages[0]->content);
     }
@@ -101,7 +101,7 @@ final class SheetTranslatorTest extends TestCase
         $result = $this->translator($gateway)->translate([1 => ['title' => 'Helmet']], null, 'fr_FR');
 
         self::assertSame('Casque', $result->texts[1]->get('title'));
-        self::assertStringContainsString('from the language they are written in into the locale fr_FR', $gateway->requests[0]->system);
+        self::assertStringContainsString('from the language they are written in into French (fr_FR)', $gateway->requests[0]->system);
         self::assertStringNotContainsString('from the locale', $gateway->requests[0]->system);
     }
 

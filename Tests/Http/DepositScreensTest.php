@@ -23,11 +23,18 @@ use CatalogAssistant\Model\DepositQuery;
 use CatalogAssistant\Model\Map\AnalysisRunTableMap;
 use CatalogAssistant\Supplier\SupplierModelRepository;
 use CatalogAssistant\Tests\Ai\ScriptedGateway;
+use CsvImporter\Image\ImagePass;
+use CsvImporter\Job\ImportJobRepository;
 use CsvImporter\Model\CsvImporterJobQuery;
+use CsvImporter\Report\ReportMessage;
 use Symfony\Component\DomCrawler\Crawler;
+use Symfony\Component\HttpKernel\Event\RequestEvent;
+use Symfony\Component\HttpKernel\KernelEvents;
+use Thelia\Core\HttpFoundation\Session\Session;
 use Thelia\Core\Security\AccessManager;
 use Thelia\Domain\Ai\Exception\AiBudgetExceededException;
 use Thelia\Model\Lang;
+use Thelia\Model\LangQuery;
 
 final class DepositScreensTest extends DepositScreenTestCase
 {
@@ -220,7 +227,7 @@ final class DepositScreensTest extends DepositScreenTestCase
         self::assertSame(1, \count($this->bus->messages));
         self::assertInstanceOf(RunAnalysis::class, $this->bus->messages[0]);
         self::assertSame((int) $run->getId(), $this->bus->messages[0]->runId);
-        self::assertSame(Lang::getDefaultLanguage()->getLocale(), $run->getLocale(), 'the language of the run is the default language of the shop');
+        self::assertSame(Lang::getDefaultLanguage()->getLocale(), $run->getLocale(), 'the language of the run is the language of the admin, here the default one');
         self::assertSame('queued', $page->filter('[data-testid="catalog-assistant-deposit-analysis-status"]')->attr('data-status'));
         self::assertCount(0, $page->filter('[data-testid="catalog-assistant-deposit-no-worker"]'), 'a run that just started is not late');
         self::assertCount(1, $page->filter('[data-testid="catalog-assistant-deposit-refresh"]'));
@@ -375,6 +382,90 @@ final class DepositScreensTest extends DepositScreenTestCase
         self::assertSame('/admin/catalog-assistant/model/'.$model->id.'/writing', $page->filter('[data-testid="catalog-assistant-deposit-writing-link"]')->attr('href'));
         self::assertSame('/admin/catalog-assistant/model/'.$model->id.'/review', $page->filter('[data-testid="catalog-assistant-deposit-review-link"]')->attr('href'));
         self::assertCount(0, $page->filter('[data-testid="catalog-assistant-deposit-import-form"]'));
+    }
+
+    public function testASimulationThatOnlyAddsImagesStillOffersTheImport(): void
+    {
+        $this->loginAs($this->factory->admin());
+        $model = $this->savedModel();
+        $id = $this->depositFiles(['acme_tarif_2026.csv' => self::TARIFF, 'acme_caracteristiques_2026.csv' => self::FEATURES], (string) $model->id);
+
+        $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $this->token()]);
+        $simulation = $this->jobOf($id, 'SimulationJobId');
+        $this->finish($simulation, created: 0);
+        (new ImportJobRepository())->addLine($simulation, 0, 'info', null, new ReportMessage('Images: %remote addresses would be downloaded, %refused refused', ['%remote' => '3', '%refused' => '0', ImagePass::TO_WRITE => '3']));
+
+        $page = $this->get('/admin/catalog-assistant/deposit/'.$id);
+
+        self::assertCount(1, $page->filter('[data-testid="catalog-assistant-deposit-import-form"]'));
+        self::assertCount(0, $page->filter('[data-testid="catalog-assistant-deposit-import-nothing"]'));
+    }
+
+    public function testASimulationThatCreatesAndUpdatesNothingOffersNoImportAndSaysWhy(): void
+    {
+        $this->loginAs($this->factory->admin());
+        $token = $this->token();
+        $model = $this->savedModel();
+        $id = $this->depositFiles(['acme_tarif_2026.csv' => self::TARIFF, 'acme_caracteristiques_2026.csv' => self::FEATURES], (string) $model->id);
+
+        $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $token]);
+        $simulation = $this->jobOf($id, 'SimulationJobId');
+        $this->finish($simulation, created: 0, failed: 20);
+
+        $page = $this->get('/admin/catalog-assistant/deposit/'.$id);
+        self::assertCount(0, $page->filter('[data-testid="catalog-assistant-deposit-import-form"]'));
+        self::assertStringContainsString('rows refused: 20', $page->filter('[data-testid="catalog-assistant-deposit-import-nothing"]')->text());
+
+        $this->post('/admin/catalog-assistant/deposit/'.$id.'/import', ['_token' => $token, 'confirm' => '1']);
+        $this->client->followRedirect();
+        self::assertStringContainsString('nothing to import', $this->client->getCrawler()->filter('[data-testid="bo-flash-error"]')->text());
+        self::assertNull(DepositQuery::create()->findPk($id)->getImportJobId());
+        self::assertCount(1, $this->starter->started, 'no import is started');
+    }
+
+    public function testAnImportThatWroteNothingIsNotShownAsASuccess(): void
+    {
+        $this->loginAs($this->factory->admin());
+        $token = $this->token();
+        $model = $this->savedModel();
+        $id = $this->depositFiles(['acme_tarif_2026.csv' => self::TARIFF, 'acme_caracteristiques_2026.csv' => self::FEATURES], (string) $model->id);
+
+        $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $token]);
+        $this->finish($this->jobOf($id, 'SimulationJobId'));
+        $this->post('/admin/catalog-assistant/deposit/'.$id.'/import', ['_token' => $token, 'confirm' => '1']);
+        $import = $this->jobOf($id, 'ImportJobId');
+        $this->finish($import, created: 0, failed: 20);
+
+        $page = $this->get('/admin/catalog-assistant/deposit/'.$id);
+        self::assertStringContainsString('No product was written (rows refused: 20', $page->filter('[data-testid="catalog-assistant-deposit-import-empty"]')->text());
+        self::assertCount(0, $page->filter('[data-testid="catalog-assistant-deposit-next"]'));
+
+        $this->finish($import);
+        $page = $this->get('/admin/catalog-assistant/deposit/'.$id);
+        self::assertCount(0, $page->filter('[data-testid="catalog-assistant-deposit-import-empty"]'));
+        self::assertCount(1, $page->filter('[data-testid="catalog-assistant-deposit-next"]'));
+    }
+
+    public function testTheAnalysisWritesItsReasonsInTheLanguageOfTheAdminWhoStartedIt(): void
+    {
+        $this->getService('event_dispatcher')->addListener(KernelEvents::REQUEST, static function (RequestEvent $event): void {
+            $session = $event->getRequest()->hasSession(true) ? $event->getRequest()->getSession() : null;
+            $lang = LangQuery::create()->findOneByLocale('es_ES');
+
+            if ($session instanceof Session && null !== $lang) {
+                $session->setAdminLang($lang);
+            }
+        }, 199);
+        $this->loginAs($this->factory->admin());
+        $this->createTheShop();
+        $this->gateway->script = new ScriptedGateway($this->seriesAnswers());
+        $id = $this->depositFiles(['tarif.csv' => self::UNKNOWN]);
+
+        $this->post('/admin/catalog-assistant/deposit/'.$id.'/analyse', ['_token' => $this->token()]);
+        $this->runQueuedAnalysis();
+
+        self::assertSame('es_ES', AnalysisRunQuery::create()->findOne()->getLocale());
+        self::assertStringContainsString('Write every reason in the language Spanish (es_ES).', $this->gateway->script->requests[0]->messages[0]->content);
     }
 
     public function testTheWholePathFromTheFilesToTheImportOfANewSupplier(): void

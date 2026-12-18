@@ -96,6 +96,28 @@ final class FileAnalyzerTest extends TestCase
         return array_values(array_filter($analysis->proposals, static fn (Proposal $proposal): bool => $kind === $proposal->kind));
     }
 
+    public function testTheReasonsAreAskedInTheLanguageOfTheMerchantWhileTheShopKeepsItsOwn(): void
+    {
+        $gateway = new ScriptedGateway([ScriptedGateway::structured(self::answer())]);
+
+        $this->fileAnalyzer($gateway)->analyse('New supplier', $this->unknownDeposit(), $this->shop(), 'en_US', 0.8, [], 'fr_FR');
+
+        $request = $gateway->requests[0];
+        $settings = implode("\n", array_map(static fn ($content): string => $content->content, $request->untrustedContents));
+
+        self::assertStringContainsString('Write every reason in the language French (fr_FR).', $request->messages[0]->content);
+        self::assertStringContainsString('Language of the shop: en_US', $settings);
+    }
+
+    public function testWithoutALanguageForTheReasonsTheLanguageOfTheShopIsUsed(): void
+    {
+        $gateway = new ScriptedGateway([ScriptedGateway::structured(self::answer())]);
+
+        $this->fileAnalyzer($gateway)->analyse('New supplier', $this->unknownDeposit(), $this->shop(), 'en_US');
+
+        self::assertStringContainsString('Write every reason in the language English (en_US).', $gateway->requests[0]->messages[0]->content);
+    }
+
     public function testTheAnswerBecomesAModelAndProposalsThatCarryTheirCertaintyAndReason(): void
     {
         $gateway = new ScriptedGateway([ScriptedGateway::structured(self::answer(), '0.012000')]);
@@ -306,6 +328,31 @@ final class FileAnalyzerTest extends TestCase
         $this->analyse($gateway);
 
         self::assertStringContainsString('rules[0]', $gateway->requests[1]->messages[1]->content);
+    }
+
+    public function testARuleWrittenAsJsonTextIsReadLikeAnObject(): void
+    {
+        $answer = self::answer(['rules' => [['rule' => '{"type":"case","column":"Désignation","keep":["ABS"]}', 'certainty' => 0.9, 'reason' => 'The titles are in capitals']]]);
+        $gateway = new ScriptedGateway([ScriptedGateway::structured($answer)]);
+
+        $analysis = $this->analyse($gateway);
+
+        self::assertCount(1, $gateway->requests);
+        $rules = self::ofKind($analysis, ProposalKind::Rule);
+        self::assertCount(1, $rules);
+        self::assertSame(['type' => 'case', 'column' => 'Désignation', 'keep' => ['ABS']], $rules[0]->details['rule'] ?? null);
+    }
+
+    public function testARuleTextThatIsNotAJsonObjectIsAskedAgain(): void
+    {
+        $bad = self::answer(['rules' => [['rule' => '["case"]', 'certainty' => 0.9, 'reason' => 'Clean'], ['rule' => 'not json', 'certainty' => 0.9, 'reason' => 'Clean']]]);
+        $gateway = new ScriptedGateway([ScriptedGateway::structured($bad), ScriptedGateway::structured(self::answer())]);
+
+        $this->analyse($gateway);
+
+        self::assertCount(2, $gateway->requests);
+        self::assertStringContainsString('rules[0]: an object with a "rule"', $gateway->requests[1]->messages[1]->content);
+        self::assertStringContainsString('rules[1]: an object with a "rule"', $gateway->requests[1]->messages[1]->content);
     }
 
     public function testAProfileWithoutTheReferenceColumnIsRefused(): void

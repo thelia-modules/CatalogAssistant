@@ -129,9 +129,20 @@ final readonly class WritingRunner
             }
 
             if ($sheet->getWrittenFingerprint() === $sheet->getSourceFingerprint()) {
-                $this->runs->finish($run, $item);
+                $lacking = array_filter($extraLocales, fn (string $locale): bool => [] !== $this->sheets->missingTexts($item->getProductId(), $locale));
 
-                continue;
+                if ([] === $lacking) {
+                    $this->runs->finish($run, $item);
+
+                    continue;
+                }
+
+                // Written already: only the ticked languages that have no text yet are asked for.
+                $this->runs->localeDone($run, $item, $default);
+
+                foreach (array_diff($extraLocales, $lacking) as $locale) {
+                    $this->runs->localeDone($run, $item, $locale);
+                }
             }
 
             $sources[$item->getProductId()] = SheetSource::fromJson($sheet->getSource());
@@ -264,7 +275,7 @@ final readonly class WritingRunner
             }
 
             foreach ($sourceTexts as $productId => $unused) {
-                $write = $this->writer->write($productId, $locale, $translated[$productId] ?? []);
+                $write = $this->writer->write($productId, $locale, $translated[$productId] ?? [], [], true);
                 $this->afterWrite($run, $group[$productId], $model, $locale, $write);
                 $this->runs->localeDone($run, $group[$productId], $locale);
             }

@@ -14,6 +14,9 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Ai;
 
+use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
+use Psr\Log\NullLogger;
 use Thelia\Domain\Ai\AiFinishReason;
 use Thelia\Domain\Ai\AiGatewayInterface;
 use Thelia\Domain\Ai\AiMessage;
@@ -38,8 +41,11 @@ final readonly class StructuredCaller
     private const MAXIMUM_ERRORS = 10;
     private const MAXIMUM_ERROR_LENGTH = 300;
 
-    public function __construct(private AiGatewayInterface $gateway, private CallObserver $observer = new CallObserver())
-    {
+    public function __construct(
+        private AiGatewayInterface $gateway,
+        private CallObserver $observer = new CallObserver(),
+        private LoggerInterface $logger = new NullLogger(),
+    ) {
     }
 
     /**
@@ -98,6 +104,15 @@ final readonly class StructuredCaller
         try {
             return $this->gateway->complete($request);
         } catch (AiExceptionInterface $exception) {
+            // The merchant reads a plain message; the cause the AI layer gives (the key already hidden) stays for the developer.
+            $expected = $exception instanceof AiBudgetExceededException || $exception instanceof InactiveAiUsageException || $exception instanceof AiRateLimitExceededException;
+            // A refusal the merchant can foresee (budget, inactive usage, rate limit) is information; a provider failure is a warning.
+            $this->logger->log($expected ? LogLevel::INFO : LogLevel::WARNING, 'Catalog assistant: the AI call of the usage "{usage}" failed: {cause}', [
+                'usage' => $request->usageId,
+                'cause' => $exception->getMessage(),
+                'exception' => $exception::class,
+            ]);
+
             throw $this->translate($exception);
         }
     }

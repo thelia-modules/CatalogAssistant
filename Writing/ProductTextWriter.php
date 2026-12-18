@@ -71,8 +71,10 @@ final readonly class ProductTextWriter
      * @param array<string, string> $texts       the new text of each field to write
      * @param array<string, string> $sourceTexts what the file says in this language, to tell a text of the file from a
      *                                           text typed by hand when the module never wrote the field
+     * @param bool                  $translation a translation fills what is empty and what the module wrote: a text
+     *                                           that an import wrote is never replaced
      */
-    public function write(int $productId, string $locale, array $texts, array $sourceTexts = []): TextWrite
+    public function write(int $productId, string $locale, array $texts, array $sourceTexts = [], bool $translation = false): TextWrite
     {
         $product = ProductQuery::create()->findPk($productId);
 
@@ -96,6 +98,10 @@ final readonly class ProductTextWriter
             if (!$categorised && \in_array($field, [SheetTexts::TITLE, SheetTexts::CHAPO, SheetTexts::DESCRIPTION], true)) {
                 $kept[$field] = self::NO_CATEGORY;
 
+                continue;
+            }
+
+            if ($translation && isset($current[$field]) && FingerprintOrigin::Import === $this->fingerprints->originOf($productId, null, $field, null, $locale)) {
                 continue;
             }
 

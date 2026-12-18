@@ -19,7 +19,7 @@ use CatalogAssistant\Supplier\SupplierModelDefinition;
 use Symfony\Component\DependencyInjection\Attribute\Exclude;
 
 /**
- * What became of a deposit. A series is created when there are questions. Cost and requests are those of this call; appliedWithoutQuestion counts the proposals beyond the questions of the series, taken with their best answer.
+ * What became of a deposit. A series is created when there are questions. Cost and requests are those of this call; appliedWithoutQuestion counts the proposals taken without a question: the ones beyond the questions of the series, taken with their best answer, and the values the AI was sure of.
  */
 #[Exclude]
 final readonly class AnalysisOutcome

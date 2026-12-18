@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Tests\Http;
 
+use CatalogAssistant\FeatureReference\FeatureProposal;
 use CatalogAssistant\FeatureReference\FeatureProposalRepository;
 use CatalogAssistant\FeatureReference\Run\PrepareFeatures;
 use CatalogAssistant\FeatureReference\Run\PrepareFeaturesHandler;
@@ -87,6 +88,29 @@ final class FeatureScreensTest extends DepositScreenTestCase
         self::assertCount(0, $page->filter('[data-testid="catalog-assistant-features-prepare"]'));
     }
 
+    public function testAnEmptyProposalSaysWhyWhenNoColumnOfTheFilesIsAFeature(): void
+    {
+        $model = self::model();
+        $profile = $model->profile;
+        $profile['columns']['Prix achat HT'] = ['field' => 'price'];
+        $wideOnly = \array_slice($model->toArray()['files'], 0, 1);
+        $model = (new SupplierModelRepository())->save($model->withChanges(['name' => 'No feature supplier', 'profile' => $profile, 'files' => $wideOnly]));
+        (new FeatureProposalRepository())->save($model->id, new FeatureProposal([$this->default], []));
+        $uri = '/admin/catalog-assistant/model/'.$model->id.'/features';
+
+        $page = $this->get($uri);
+        self::assertResponseIsSuccessful();
+        self::assertCount(1, $page->filter('[data-testid="catalog-assistant-features-no-source"]'));
+        self::assertCount(0, $page->filter('[data-testid="catalog-assistant-features-empty"]'));
+
+        $profile['columns']['Couleur'] = ['field' => 'feature'];
+        (new SupplierModelRepository())->save($model->withChanges(['profile' => $profile]));
+
+        $page = $this->get($uri);
+        self::assertCount(0, $page->filter('[data-testid="catalog-assistant-features-no-source"]'));
+        self::assertCount(1, $page->filter('[data-testid="catalog-assistant-features-empty"]'));
+    }
+
     public function testEveryWriteOfTheFeatureReferenceIsGuarded(): void
     {
         ['model' => $model, 'deposit' => $deposit] = $this->supplier();
@@ -152,7 +176,7 @@ final class FeatureScreensTest extends DepositScreenTestCase
         $page = $this->client->followRedirect();
         self::assertStringContainsString('corrections are saved', $page->filter('[data-testid="bo-flash-success"]')->text());
         self::assertSame(['1', '0'], $page->filter('[data-testid="catalog-assistant-features-entry"]')->each(static fn ($node): string => (string) $node->attr('data-keep')), 'the second feature is dropped');
-        self::assertStringContainsString('0 feature(s) kept', $page->filter('[data-testid="catalog-assistant-features-kept"]')->text(), 'the model keeps nothing before the apply');
+        self::assertCount(0, $page->filter('[data-testid="catalog-assistant-features-kept"]'), 'nothing is kept before the apply, so no count is shown');
 
         $this->post($base.'/apply', ['_token' => $this->token(), 'proposal' => $proposal]);
         $page = $this->client->followRedirect();

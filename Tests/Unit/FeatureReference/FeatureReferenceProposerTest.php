@@ -118,6 +118,17 @@ final class FeatureReferenceProposerTest extends TestCase
         self::assertCount(2, $gateway->requests);
     }
 
+    public function testTheReasonsAreAskedInTheLanguageGivenAndInTheDefaultLanguageOtherwise(): void
+    {
+        foreach ([['es_ES', 'Write the reason of every feature in Spanish (es_ES).'], [null, 'Write the reason of every feature in French (fr_FR).']] as [$reasonLocale, $expected]) {
+            $gateway = new ScriptedGateway([ScriptedGateway::structured(self::decision([['index' => 0, 'keep' => false, 'certainty' => 0.9]]))]);
+
+            $this->proposer($gateway)->propose(self::model(), $this->inventory([self::source('Color', 120, ['Black' => 80], [])]), [self::FR], self::shop([]), null, $reasonLocale);
+
+            self::assertStringContainsString($expected, $gateway->requests[0]->system);
+        }
+    }
+
     public function testTheDocumentsHoldTheDataAndTheInstructionsHoldNone(): void
     {
         $gateway = new ScriptedGateway([ScriptedGateway::structured(self::decision([['index' => 0, 'keep' => false]]))]);

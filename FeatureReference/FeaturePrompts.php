@@ -14,6 +14,8 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\FeatureReference;
 
+use CatalogAssistant\Writing\LanguageName;
+
 /**
  * What the module tells the AI. Instructions only: the supplier names and values travel as documents.
  */
@@ -34,6 +36,14 @@ final readonly class FeaturePrompts
         Features that carry the same unitGroup number hold one fact written in several units of measure: keep at most one of them.
         Answer with the structure asked, one answer for every feature, by its index.
         TEXT;
+
+    /**
+     * The instructions of the decision, with the language the reasons are written in.
+     */
+    public static function decisionSystem(string $reasonLocale): string
+    {
+        return self::DECISION_SYSTEM."\n".\sprintf('Write the reason of every feature in %s.', LanguageName::of($reasonLocale));
+    }
 
     public const DECISION_INSTRUCTION = 'Decide what to do with each feature of the document "supplier-features", using the document "shop-reference".';
 

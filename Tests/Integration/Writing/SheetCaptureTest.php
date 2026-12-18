@@ -60,6 +60,18 @@ final class SheetCaptureTest extends IntegrationTestCase
         self::assertSame(['Description' => '<p>Calotte ABS</p>', 'Désignation' => 'Casque jet', 'Taille' => 'M'], $source->rows[$a + 1000], 'the price, the reference and the column the profile does not map are not kept: they never change a text');
     }
 
+    public function testTheWeightIsGivenToTheAiInKilogramsUnderOneNameWhateverTheHeaderOfTheFileSays(): void
+    {
+        $this->supplierModel();
+        $a = $this->importRow('A', ['Désignation' => 'Casque jet', 'Poids (g)' => '0.512']);
+
+        $source = SheetSource::fromJson($this->sheetOf($a)->getSource());
+
+        self::assertSame('0.512', $source->rows[$a + 1000]['Weight (kg)']);
+        self::assertArrayNotHasKey('Poids (g)', $source->rows[$a + 1000], 'the header of the file gives a unit the stored value no longer has');
+        self::assertStringContainsString('Weight (kg): 0.512', $source->content($a)->content);
+    }
+
     public function testAColumnTheProfileDoesNotMapThatChangesDoesNotAskForNewTexts(): void
     {
         $model = $this->supplierModel();

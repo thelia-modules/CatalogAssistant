@@ -49,7 +49,7 @@ final readonly class NewValueResolver
      *
      * @throws AiCallFailed
      */
-    public function resolve(SupplierModelDefinition $model, array $inputs, ShopIndex $shop, string $locale, array $asked = []): ValueResolution
+    public function resolve(SupplierModelDefinition $model, array $inputs, ShopIndex $shop, string $locale, array $asked = [], ?string $reasonLocale = null): ValueResolution
     {
         [$valueItems, $deferredValues] = $this->valueItems($model, $inputs, $shop);
         $items = $valueItems;
@@ -69,7 +69,7 @@ final readonly class NewValueResolver
             return new ValueResolution($model, [], '0', 0, $deferred, [], $deferredValues);
         }
 
-        $outcome = $this->matcher->match($items, $shop, $locale, $model);
+        $outcome = $this->matcher->match($items, $shop, $locale, $model, $reasonLocale);
         $proposals = [];
         $applied = [];
 

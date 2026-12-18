@@ -22,6 +22,7 @@ use CatalogAssistant\FeatureReference\Run\FeatureRunProgress;
 use CatalogAssistant\FeatureReference\StoredFeatureProposal;
 use CatalogAssistant\Model\DepositQuery;
 use CatalogAssistant\Referential\ShopReferential;
+use CatalogAssistant\Supplier\FileLayout;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
 use CatalogAssistant\Writing\ShopLanguages;
 use Propel\Runtime\ActiveQuery\Criteria;
@@ -70,11 +71,37 @@ final readonly class FeaturePresenter
             'entries' => $pending instanceof StoredFeatureProposal ? $this->entries($pending, $model->certaintyThreshold) : [],
             'proposal_locales' => $pending?->proposal->locales ?? [],
             'proposal_cost' => $pending?->proposal->cost,
+            'has_feature_source' => $this->hasFeatureSource($model),
             'shop_features' => array_map(static fn (array $feature): array => ['id' => $feature['id'], 'title' => $feature['title']], $snapshot->features),
             'shop_templates' => $snapshot->templates,
             'kept_features' => \count(array_filter($features, static fn (array $entry): bool => $entry['keep'])),
             'dropped_features' => \count(array_filter($features, static fn (array $entry): bool => !$entry['keep'])),
         ];
+    }
+
+    /**
+     * True when the model reads features from somewhere: a column marked as a feature, a feature the model already decided
+     * about, or a file in long layout (one line per feature of an article).
+     */
+    private function hasFeatureSource(SupplierModelDefinition $model): bool
+    {
+        if ([] !== $model->dictionaries['features']) {
+            return true;
+        }
+
+        foreach ($model->files as $definition) {
+            if (FileLayout::Long === $definition->layout) {
+                return true;
+            }
+        }
+
+        foreach (\is_array($model->profile['columns'] ?? null) ? $model->profile['columns'] : [] as $target) {
+            if (\is_array($target) && 'feature' === ($target['field'] ?? null)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

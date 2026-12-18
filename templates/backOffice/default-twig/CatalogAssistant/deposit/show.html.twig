@@ -231,13 +231,17 @@
                         <a class="ms-2" href="{{ path('csvimporter.job', {id: import_job.id}) }}" data-testid="catalog-assistant-deposit-import-link">{{ 'Report of the import'|trans({}, domain) }}</a>
                     </p>
                 {% endif %}
-                {% if import_job and import_job.status == 'done' %}
+                {% if import_job and import_job.status == 'done' and not import_job.writes %}
+                    <p class="alert alert-warning mb-0" data-testid="catalog-assistant-deposit-import-empty">{{ 'No product was written (rows refused: %failed%, rows unchanged: %unchanged%).'|trans({'%failed%': import_job.failed, '%unchanged%': import_job.unchanged}, domain) }}</p>
+                {% elseif import_job and import_job.status == 'done' %}
                     <p class="mb-0" data-testid="catalog-assistant-deposit-next">
                         <a class="btn btn-sm btn-primary" href="{{ path('catalogassistant.writing.show', {id: model.id}) }}" data-testid="catalog-assistant-deposit-writing-link">{{ 'Write the texts of the sheets'|trans({}, domain) }}</a>
                         <a class="btn btn-sm btn-outline-primary" href="{{ path('catalogassistant.review', {id: model.id}) }}" data-testid="catalog-assistant-deposit-review-link">{{ 'Review the sheets'|trans({}, domain) }}</a>
                     </p>
                 {% elseif can_update and import_open %}
-                    {% if simulation and simulation.finished %}
+                    {% if simulation and simulation.finished and not simulation.writes %}
+                        <p class="alert alert-warning mb-0" data-testid="catalog-assistant-deposit-import-nothing">{{ 'This simulation creates and updates nothing (rows refused: %failed%, rows unchanged: %unchanged%). There is nothing to import.'|trans({'%failed%': simulation.failed, '%unchanged%': simulation.unchanged}, domain) }}</p>
+                    {% elseif simulation and simulation.finished %}
                         <form method="post" action="{{ path('catalogassistant.deposit.import', {id: deposit.id}) }}" data-testid="catalog-assistant-deposit-import-form">
                             <input type="hidden" name="_token" value="{{ assignToken() }}">
                             <div class="form-check mb-2">

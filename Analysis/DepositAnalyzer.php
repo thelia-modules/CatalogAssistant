@@ -53,7 +53,7 @@ final readonly class DepositAnalyzer
      * @throws AiCallFailed
      * @throws \CsvImporter\Reader\UnreadableFileException
      */
-    public function analyse(string $modelName, array $files, string $locale, array $exclusions = []): AnalysisOutcome
+    public function analyse(string $modelName, array $files, string $locale, array $exclusions = [], ?string $reasonLocale = null): AnalysisOutcome
     {
         $descriptions = array_map(function (DepositInput $input): DepositFile {
             $read = $this->sampler->readHeaders($input);
@@ -69,7 +69,7 @@ final readonly class DepositAnalyzer
         $best = $recognition->best();
 
         if (null !== $best && null !== $best->modelId) {
-            return $this->resolveNewValues($best->modelId, $files, $locale);
+            return $this->resolveNewValues($best->modelId, $files, $locale, $reasonLocale);
         }
 
         $open = $this->series->openIdOfProposedHeaders(array_map(static fn (DepositFile $file): array => $file->headers, $descriptions));
@@ -82,7 +82,7 @@ final readonly class DepositAnalyzer
             }
         }
 
-        return $this->analyseUnknown($modelName, $files, $locale, $exclusions);
+        return $this->analyseUnknown($modelName, $files, $locale, $exclusions, $reasonLocale);
     }
 
     /**
@@ -92,7 +92,7 @@ final readonly class DepositAnalyzer
      *
      * @throws AiCallFailed
      */
-    public function resolveNewValues(int $modelId, array $files, string $locale): AnalysisOutcome
+    public function resolveNewValues(int $modelId, array $files, string $locale, ?string $reasonLocale = null): AnalysisOutcome
     {
         $model = $this->models->find($modelId) ?? throw new \InvalidArgumentException('This supplier model does not exist.');
         $open = $this->series->openIdOfModel($modelId);
@@ -101,7 +101,7 @@ final readonly class DepositAnalyzer
 
         $shop = new ShopIndex($this->referential->snapshot($locale), $model->categoryExclusions);
 
-        $resolution = $this->resolver->resolve($model, $files, $shop, $locale, $asked);
+        $resolution = $this->resolver->resolve($model, $files, $shop, $locale, $asked, $reasonLocale);
         $arranged = $this->arranger->arrange($resolution->proposals, max(0, AnalysisBounds::MAXIMUM_QUESTIONS - \count($openQuestions)));
 
         [$updated, $marks] = $this->withMarks($this->applier->applyAll($resolution->model, $arranged['overflow']), $arranged['overflow'], $model->certaintyThreshold);
@@ -124,7 +124,7 @@ final readonly class DepositAnalyzer
             return [$updated, [] === $arranged['questions'] ? null : $this->series->create($model->name, $locale, $modelId, null, $arranged['questions'])];
         });
 
-        return new AnalysisOutcome(OutcomeStatus::Recognized, $updated, $seriesId, [], $resolution->cost, $resolution->requests, \count($arranged['overflow']), $resolution->deferredReferences, $resolution->deferredValues);
+        return new AnalysisOutcome(OutcomeStatus::Recognized, $updated, $seriesId, [], $resolution->cost, $resolution->requests, \count($arranged['overflow']) + \count($resolution->applied), $resolution->deferredReferences, $resolution->deferredValues);
     }
 
     /**
@@ -133,20 +133,20 @@ final readonly class DepositAnalyzer
      *
      * @throws AiCallFailed
      */
-    private function analyseUnknown(string $modelName, array $files, string $locale, array $exclusions): AnalysisOutcome
+    private function analyseUnknown(string $modelName, array $files, string $locale, array $exclusions, ?string $reasonLocale = null): AnalysisOutcome
     {
         $snapshot = $this->referential->snapshot($locale);
-        $analysis = $this->analyzer->analyse($modelName, $files, $snapshot, $locale, 0.8, $exclusions);
+        $analysis = $this->analyzer->analyse($modelName, $files, $snapshot, $locale, 0.8, $exclusions, $reasonLocale);
         $shop = new ShopIndex($snapshot, $exclusions);
 
-        $resolution = $this->resolver->resolve($analysis->candidate, $files, $shop, $locale);
+        $resolution = $this->resolver->resolve($analysis->candidate, $files, $shop, $locale, [], $reasonLocale);
         $arranged = $this->arranger->arrange([...$analysis->proposals, ...$resolution->proposals]);
 
         [$base, $marks] = $this->withMarks($this->applier->applyAll($this->applier->applyAll($analysis->skeleton, $resolution->applied), $arranged['overflow']), $arranged['overflow'], $analysis->skeleton->certaintyThreshold);
 
         $seriesId = $this->series->create($modelName, $locale, null, $base, $arranged['questions'], $marks);
 
-        return new AnalysisOutcome(OutcomeStatus::Analysed, $base, $seriesId, [], bcadd($analysis->cost, $resolution->cost, 6), $analysis->attempts + $resolution->requests, \count($arranged['overflow']), $resolution->deferredReferences, $resolution->deferredValues);
+        return new AnalysisOutcome(OutcomeStatus::Analysed, $base, $seriesId, [], bcadd($analysis->cost, $resolution->cost, 6), $analysis->attempts + $resolution->requests, \count($arranged['overflow']) + \count($resolution->applied), $resolution->deferredReferences, $resolution->deferredValues);
     }
 
     /**

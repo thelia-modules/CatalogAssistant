@@ -44,13 +44,14 @@ final readonly class FeatureReferenceService
      * @param list<string>          $extraLocales the languages ticked for the import, besides the default one
      * @param string|null           $mappingTable a CSV or xlsx file of the merchant
      * @param array<string, string> $names        the name a file is known by, by path: the name patterns of the model are matched against it
+     * @param string|null           $reasonLocale the language of the reasons the AI writes; the default language of the shop when omitted
      *
      * @throws AiCallFailed
      * @throws InvalidMappingTable
      * @throws InvalidSupplierModel
      * @throws InvalidFeatureProposal
      */
-    public function prepare(SupplierModelDefinition $model, array $paths, array $extraLocales = [], ?string $mappingTable = null, array $names = []): StoredFeatureProposal
+    public function prepare(SupplierModelDefinition $model, array $paths, array $extraLocales = [], ?string $mappingTable = null, array $names = [], ?string $reasonLocale = null): StoredFeatureProposal
     {
         if (null === $model->id) {
             throw new InvalidFeatureProposal('The supplier model must be saved before its features are prepared');
@@ -59,7 +60,7 @@ final readonly class FeatureReferenceService
         $default = Lang::getDefaultLanguage()->getLocale();
         $table = null === $mappingTable ? null : $this->tables->read($mappingTable, $default);
         $inventory = $this->inventory->read($model, $paths, $names);
-        $proposal = $this->proposer->propose($model, $inventory, [$default, ...$extraLocales], $this->shop->snapshot($default), $table);
+        $proposal = $this->proposer->propose($model, $inventory, [$default, ...$extraLocales], $this->shop->snapshot($default), $table, $reasonLocale);
 
         return $this->proposals->save($model->id, $proposal);
     }

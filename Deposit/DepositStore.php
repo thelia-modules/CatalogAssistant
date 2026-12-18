@@ -375,6 +375,33 @@ final readonly class DepositStore
     }
 
     /**
+     * Whether the deposit already holds every one of these files (by content): a packet sent again changes nothing.
+     * False for no file at all.
+     *
+     * @param list<UploadedFile> $files
+     */
+    public function holdsAll(int $depositId, array $files): bool
+    {
+        $deposit = $this->deposits->find($depositId);
+
+        if (!$deposit instanceof Deposit || [] === $files) {
+            return false;
+        }
+
+        $known = array_flip(array_map(static fn (DepositedFile $file): string => $file->sha256, $deposit->files));
+
+        foreach ($files as $file) {
+            $hash = @hash_file('sha256', $file->getPathname());
+
+            if (false === $hash || !isset($known[$hash])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * @throws DepositRefused
      */
     private function keep(UploadedFile $upload, string $directory, ?SupplierModelDefinition $model, ?string $knownHash = null): DepositedFile

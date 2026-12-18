@@ -569,6 +569,8 @@ final class SeriesScreensTest extends DepositScreenTestCase
         $nextTexts = $page->filter('[data-state="next"] [data-testid="catalog-assistant-series-label"]')->each(static fn (Crawler $node): string => trim($node->text()));
         self::assertContains('La colonne « Matière » contient : Caractéristique « Material »', $nextTexts, 'a feature is told with its name');
         self::assertContains('La colonne « Titre » contient : Titre (Français)', $nextTexts, 'a text field is told with its language');
+        self::assertContains('Écarter les lignes dont la colonne « REF » contient : "TOTAL"', $nextTexts, 'a rule is told in a sentence, not as its description');
+        self::assertContains('Regrouper les lignes en produits selon la colonne « REF »', $nextTexts, 'a grouping is told in a sentence');
 
         $options = $current->filter('select[name="answer[field]"] option')->each(static fn (Crawler $node): string => trim($node->text()));
         self::assertContains('Prix', $options);

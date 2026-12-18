@@ -62,6 +62,7 @@ final readonly class SeriesPresenter
         private AnalysisLauncher $analyses,
         private FieldLabel $fieldLabels,
         private TranslatorInterface $translator,
+        private ProposalSentence $sentences,
     ) {
     }
 
@@ -241,7 +242,8 @@ final readonly class SeriesPresenter
         $group = $proposal->details['groups'][0] ?? null;
         $revisable = $series->isOpen() && !$question->isOpen() && $proposal->kind->isRevisable();
         $revised = $revisable && $question->id === $revising;
-        $parameters = ProposalKind::Column === $proposal->kind ? [...$proposal->parameters, '%target%' => $this->fieldLabels->ofAnswer($proposal->answer)] : $proposal->parameters;
+        $sentence = $this->sentences->of($proposal);
+        $parameters = ProposalKind::Column === $proposal->kind ? [...$sentence['parameters'], '%target%' => $this->fieldLabels->ofAnswer($proposal->answer)] : $sentence['parameters'];
         $weightUnit = $proposal->details['weightUnit'] ?? null;
         $weightNote = ProposalKind::Column === $proposal->kind && \is_string($weightUnit) ? $this->translator->trans(WeightUnit::NOTE, ['%unit%' => $weightUnit], self::DOMAIN) : null;
 
@@ -252,12 +254,12 @@ final readonly class SeriesPresenter
             'total' => $total,
             'kind' => $proposal->kind->value,
             'form' => $this->form($proposal->kind),
-            'label' => $proposal->label(),
+            'label' => $sentence['label'],
             'parameters' => $parameters,
             'certainty_percent' => (int) round($proposal->certainty * 100),
             'above_threshold' => $question->isAcceptableInBlock($threshold),
             'rows' => $proposal->rows,
-            'reason' => $proposal->reason,
+            'reason' => $this->sentences->reason($proposal),
             'weight_note' => $weightNote,
             'creates' => $proposal->createsSomething(),
             'answer' => $proposal->answer,

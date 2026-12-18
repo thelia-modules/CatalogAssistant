@@ -348,6 +348,61 @@ final class DepositDropZoneTest extends DepositScreenTestCase
         self::assertStringNotContainsString(' B', implode(' ', $sizes));
     }
 
+    public function testAFirstPacketSentAgainBecauseItsAnswerWasLostLeadsToTheDepositItMade(): void
+    {
+        $this->loginAs($this->factory->admin());
+        $submission = (string) $this->get(self::DEPOSIT)->filter('input[name="submission"]')->attr('value');
+        $parameters = ['_token' => $this->token(), 'supplier' => 'new', 'model_name' => 'Lost answer', 'submission' => $submission];
+        $before = DepositQuery::create()->count();
+
+        $first = $this->sendJson(self::DEPOSIT, $parameters, [$this->upload('a.csv', "Ref;Name\nA1;x\n")], 200);
+        $again = $this->sendJson(self::DEPOSIT, $parameters, [$this->upload('a.csv', "Ref;Name\nA1;x\n")], 200);
+
+        self::assertTrue($again['ok']);
+        self::assertSame($first['deposit'], $again['deposit'], 'the same deposit, not a second one');
+        self::assertSame($first['addUrl'], $again['addUrl']);
+        DepositTableMap::clearInstancePool();
+        self::assertSame($before + 1, DepositQuery::create()->count());
+        self::assertSame(1, $this->filesOf($first['deposit']));
+    }
+
+    public function testAFirstPacketSentAgainWithAnotherFileIsRefusedInsteadOfLosingTheFile(): void
+    {
+        $this->loginAs($this->factory->admin());
+        $submission = (string) $this->get(self::DEPOSIT)->filter('input[name="submission"]')->attr('value');
+        $parameters = ['_token' => $this->token(), 'supplier' => 'new', 'model_name' => 'Lost answer', 'submission' => $submission];
+        $before = DepositQuery::create()->count();
+
+        $first = $this->sendJson(self::DEPOSIT, $parameters, [$this->upload('a.csv', "Ref;Name\nA1;x\n")], 200);
+        $again = $this->sendJson(self::DEPOSIT, $parameters, [$this->upload('a.csv', "Ref;Name\nA1;x\n"), $this->upload('b.csv', "Ref;Name\nB1;y\n")], 409);
+
+        self::assertFalse($again['ok']);
+        self::assertStringContainsString('add these files from the page of that deposit', $again['message']);
+        DepositTableMap::clearInstancePool();
+        self::assertSame($before + 1, DepositQuery::create()->count());
+        self::assertSame(1, $this->filesOf($first['deposit']), 'the deposit is not said to hold the file it never stored');
+    }
+
+    public function testASendOfTheDropZoneWhoseNumberIsHeldByASendNotFinishedStoresNothing(): void
+    {
+        $this->loginAs($this->factory->admin());
+        $submission = bin2hex(random_bytes(16));
+        $before = DepositQuery::create()->count();
+        $parameters = ['_token' => $this->token(), 'supplier' => 'new', 'model_name' => 'Held', 'submission' => $submission];
+
+        $this->getService('event_dispatcher')->addListener(KernelEvents::REQUEST, static function (RequestEvent $event) use ($submission): void {
+            if ($event->getRequest()->hasSession(true)) {
+                (new SubmissionLedger())->reserve($event->getRequest(), $submission);
+            }
+        }, 199);
+
+        $answer = $this->sendJson(self::DEPOSIT, $parameters, [$this->upload('a.csv', "Ref;Name\nA1;x\n")], 409);
+
+        self::assertFalse($answer['ok']);
+        DepositTableMap::clearInstancePool();
+        self::assertSame($before, DepositQuery::create()->count(), 'two packets sent together make one deposit at most');
+    }
+
     public function testTheFormOfCreationSentTwiceMakesOneDepositAndTheSecondSendLeadsToIt(): void
     {
         $this->loginAs($this->factory->admin());

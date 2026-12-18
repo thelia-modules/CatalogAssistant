@@ -403,6 +403,23 @@ final class DepositAnalyzerTest extends IntegrationTestCase
         self::assertNotContains('FAMILY 21', array_keys((new SupplierModelRepository())->find((int) $saved->id)->dictionaries['families']), 'nothing is created without the answer');
     }
 
+    public function testAValueTheAiIsSureOfIsAppliedWithoutAQuestionAndCountedAsSuch(): void
+    {
+        $saved = $this->saveAcme();
+        $matches = [
+            ['id' => 1, 'target' => 'Casques zz > Jet zz', 'alternatives' => [], 'certainty' => 0.95, 'reason' => 'Jet helmets'],
+            ['id' => 2, 'target' => 'Casques zz > Trial zz', 'alternatives' => [], 'certainty' => 0.5, 'reason' => 'Looks like trial helmets'],
+        ];
+
+        $outcome = $this->analyzer(new ScriptedGateway([self::matchesAnswer($matches)]))->analyse('Whatever', $this->deposit([...$this->knownLines(), ...$this->families(2)]), $this->locale());
+
+        $series = (new SeriesRepository())->find((int) $outcome->seriesId);
+
+        self::assertSame(['FAMILY 02'], array_map(static fn ($question): string => $question->proposal->subject, $series->questions), 'only the value the AI is not sure of is asked');
+        self::assertSame(1, $outcome->appliedWithoutQuestion, 'the value taken without a question is counted');
+        self::assertArrayHasKey('FAMILY 01', (new SupplierModelRepository())->find((int) $saved->id)->dictionaries['families']);
+    }
+
     public function testAProposalThatCreatesAndStillOverflowsIsMarkedToReviewWhateverItsCertainty(): void
     {
         $saved = $this->saveAcme();
