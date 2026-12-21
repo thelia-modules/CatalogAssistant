@@ -23,6 +23,12 @@ use Symfony\Component\DependencyInjection\Attribute\Exclude;
 #[Exclude]
 final readonly class Proposal
 {
+    /** Key of the details of a column proposed as a price that looks like the purchase price of the supplier */
+    public const PURCHASE_PRICE = 'purchasePrice';
+
+    /** Key of the details of such a column when a coefficient that the analysis proposed (a question of its own) turns it into a selling price */
+    public const PRICED_BY_RULE = 'pricedByRule';
+
     /**
      * @param array<string, string> $parameters the values of the placeholders of the sentence of its kind
      * @param array<string, mixed>  $answer     the proposed answer; its shape depends on the kind (see AnswerApplier)
@@ -53,6 +59,33 @@ final readonly class Proposal
     public function createsSomething(): bool
     {
         return $this->creates || true === ($this->details['isNew'] ?? false);
+    }
+
+    /**
+     * True for a column proposed as a price that looks like the purchase price of the supplier, covered or not.
+     */
+    public function isPurchasePrice(): bool
+    {
+        return true === ($this->details[self::PURCHASE_PRICE] ?? false);
+    }
+
+    /**
+     * True when the merchant must answer the question himself: it is never accepted in a block, never applied with its
+     * proposed answer, whatever its certainty. A purchase price imported as the selling price sells at a loss. A column
+     * that a proposed coefficient covers is asked like the others, until the merchant refuses that coefficient: the
+     * question is then marked again (see SeriesService).
+     */
+    public function mustBeAnswered(): bool
+    {
+        return $this->isPurchasePrice() && true !== ($this->details[self::PRICED_BY_RULE] ?? false);
+    }
+
+    /**
+     * The same proposal, with no coefficient left to cover the column.
+     */
+    public function withoutCoefficient(): self
+    {
+        return new self($this->kind, $this->subject, $this->column, $this->parameters, $this->answer, $this->choices, $this->certainty, $this->reason, $this->rows, $this->creates, [...$this->details, self::PRICED_BY_RULE => false]);
     }
 
     public function label(): string

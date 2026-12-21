@@ -18,7 +18,8 @@ use Symfony\Component\DependencyInjection\Attribute\Exclude;
 
 /**
  * A question of a series: a proposal that waits for the merchant. Above the certainty threshold of the model it can be
- * accepted with the others in one gesture; under it, it needs an answer of its own.
+ * accepted with the others in one gesture; under it, it needs an answer of its own, and so does a proposal that must be
+ * answered whatever its certainty (see Proposal::mustBeAnswered).
  */
 #[Exclude]
 final readonly class Question
@@ -46,6 +47,6 @@ final readonly class Question
 
     public function isAcceptableInBlock(float $certaintyThreshold): bool
     {
-        return $this->proposal->certainty >= $certaintyThreshold;
+        return !$this->proposal->mustBeAnswered() && $this->proposal->certainty >= $certaintyThreshold;
     }
 }

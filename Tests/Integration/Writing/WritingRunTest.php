@@ -16,12 +16,16 @@ namespace CatalogAssistant\Tests\Integration\Writing;
 
 use CatalogAssistant\Ai\AiCallFailed;
 use CatalogAssistant\Fingerprint\FingerprintRepository;
+use CatalogAssistant\Listener\ManualEditGuard;
+use CatalogAssistant\Model\FingerprintQuery;
 use CatalogAssistant\Model\WritingCostQuery;
+use CatalogAssistant\Model\WritingItemQuery;
 use CatalogAssistant\Model\WritingRunQuery;
 use CatalogAssistant\Sheet\SheetStateRepository;
 use CatalogAssistant\Sheet\SheetStatus;
 use CatalogAssistant\Supplier\WritingMode;
 use CatalogAssistant\Tests\Ai\ScriptedGateway;
+use CatalogAssistant\Writing\ProductTextWriter;
 use CatalogAssistant\Writing\RunWriting;
 use CatalogAssistant\Writing\SheetAuthor;
 use CatalogAssistant\Writing\SheetTranslator;
@@ -193,7 +197,7 @@ final class WritingRunTest extends IntegrationTestCase
         self::assertSame([], (new WritingSheetRepository())->waitingFor($model->id, ['de_DE']), 'once translated nothing waits');
     }
 
-    public function testASheetWhoseTitleCameFromTheFileInTheLanguageStillWaitsForTheTextsTheWritingProducesAndTheTitleIsKept(): void
+    public function testASheetWhoseTitleCameFromTheFileInTheLanguageStillWaitsForTheTextsAndItsTitleIsTranslatedFromTheWrittenOne(): void
     {
         $model = $this->supplierModel();
         $a = $this->importRow('A', ['Désignation' => 'Source A', 'Taille' => 'M']);
@@ -213,7 +217,7 @@ final class WritingRunTest extends IntegrationTestCase
         $this->runner($gateway)->run($second);
 
         $german = ProductI18nQuery::create()->filterById($a)->filterByLocale('de_DE')->findOne();
-        self::assertSame('Titel aus der Datei', $german->getTitle(), 'a title that came from the file is never replaced');
+        self::assertSame('Titel '.$a, $german->getTitle(), 'the title of the file is replaced by the translation of the title the module wrote');
         self::assertSame('Kurzbeschreibung '.$a, $german->getChapo());
         self::assertSame('<p>Beschreibung '.$a.'</p>', $german->getDescription());
         self::assertSame('Meta Titel '.$a, $german->getMetaTitle());
@@ -221,7 +225,7 @@ final class WritingRunTest extends IntegrationTestCase
         self::assertSame([], $sheets->missingTexts($a, 'de_DE'));
     }
 
-    public function testATitleOfTheFileIsNotReplacedByATranslationOfASheetTheRunWritesAndTranslatesTogether(): void
+    public function testATitleOfTheFileIsReplacedByATranslationOfASheetTheRunWritesAndTranslatesTogether(): void
     {
         $model = $this->supplierModel();
         $a = $this->importRow('A', ['Désignation' => 'Source A', 'Taille' => 'M']);
@@ -231,9 +235,59 @@ final class WritingRunTest extends IntegrationTestCase
 
         $this->runner(new ScriptedGateway([$this->answer([$a]), $this->translation([$a])]))->run($runId);
 
-        self::assertSame('Titel aus der Datei', $this->titleOf($a, 'de_DE'));
+        self::assertSame('Titel '.$a, $this->titleOf($a, 'de_DE'), 'the two titles say the same');
         self::assertSame('Written title '.$a, $this->titleOf($a), 'the title of the default language is written as before');
         self::assertSame('Meta Titel '.$a, ProductI18nQuery::create()->filterById($a)->filterByLocale('de_DE')->findOne()->getMetaTitle());
+    }
+
+    public function testATitleTypedByHandInTheLanguageIsNeverReplacedByTheTranslation(): void
+    {
+        $model = $this->supplierModel();
+        $a = $this->importRow('A', ['Désignation' => 'Source A', 'Taille' => 'M']);
+        $this->importATitle($a, 'de_DE', 'Titel aus der Datei');
+        ProductI18nQuery::create()->filterById($a)->filterByLocale('de_DE')->update(['Title' => 'Titel von Hand']);
+        ProductI18nTableMap::clearInstancePool();
+        $launcher = $this->launcher(new RecordingBus());
+        $runId = $launcher->launch($model->id, ['de_DE'])->progress->runId;
+
+        $this->runner(new ScriptedGateway([$this->answer([$a]), $this->translation([$a])]))->run($runId);
+
+        $german = ProductI18nQuery::create()->filterById($a)->filterByLocale('de_DE')->findOne();
+        self::assertSame('Titel von Hand', $german->getTitle());
+        self::assertSame('Kurzbeschreibung '.$a, $german->getChapo(), 'the other texts are written');
+        self::assertSame(SheetStatus::Imported, (new SheetStateRepository())->statusOf($a), 'a text left alone is not a reason to review the sheet');
+        self::assertSame([], (new SheetStateRepository())->reasonsOf($a));
+    }
+
+    public function testATitleOfTheFileStaysWhenTheModuleDidNotRewriteTheTitleOfTheDefaultLanguage(): void
+    {
+        $model = $this->supplierModel(WritingMode::Verbatim);
+        $a = $this->importRow('A', ['Désignation' => 'Source A', 'Description' => '<p>Source description</p>', 'Taille' => 'M']);
+        $this->importATitle($a, 'de_DE', 'Titel aus der Datei');
+        $launcher = $this->launcher(new RecordingBus());
+        $runId = $launcher->launch($model->id, ['de_DE'])->progress->runId;
+
+        $this->runner(new ScriptedGateway([$this->translation([$a])]))->run($runId);
+
+        self::assertSame('Source A', $this->titleOf($a), 'the title of the default language is the one of the file');
+        self::assertSame('Titel aus der Datei', $this->titleOf($a, 'de_DE'));
+        self::assertSame('<p>Beschreibung '.$a.'</p>', ProductI18nQuery::create()->filterById($a)->filterByLocale('de_DE')->findOne()->getDescription(), 'the translation still writes the texts the language lacks');
+    }
+
+    public function testATitleOfTheFileStaysWhenTheDefaultTitleWasEditedByHandBeforeTheWriting(): void
+    {
+        $model = $this->supplierModel();
+        $a = $this->importRow('A', ['Désignation' => 'Source A', 'Taille' => 'M']);
+        $this->importATitle($a, 'de_DE', 'Titel aus der Datei');
+        ProductI18nQuery::create()->filterById($a)->filterByLocale('fr_FR')->update(['Title' => 'Titre de la main']);
+        ProductI18nTableMap::clearInstancePool();
+        $launcher = $this->launcher(new RecordingBus());
+        $runId = $launcher->launch($model->id, ['de_DE'])->progress->runId;
+
+        $this->runner(new ScriptedGateway([$this->answer([$a]), $this->translation([$a])]))->run($runId);
+
+        self::assertSame('Titre de la main', $this->titleOf($a), 'the title of the default language was not written by the module');
+        self::assertSame('Titel aus der Datei', $this->titleOf($a, 'de_DE'));
     }
 
     public function testALanguageWhoseTitleTheWriterRefusedDoesNotMakeTheSheetWaitAgain(): void
@@ -259,6 +313,129 @@ final class WritingRunTest extends IntegrationTestCase
         self::assertSame('', (string) $this->titleOf($a, 'de_DE'), 'the title emptied by hand is not written back');
         self::assertSame([], $sheets->waitingFor($model->id, ['de_DE']), 'the sheet is not offered again for a title the writer refuses');
         self::assertSame(0, $launcher->estimate($model->id, ['de_DE'])->sheets, 'nor counted by the estimate');
+    }
+
+    public function testATextTheTranslationLeftEmptyIsNotAskedForAgainUntilTheDefaultTextChanges(): void
+    {
+        $model = $this->supplierModel(WritingMode::Verbatim);
+        $a = $this->importRow('A', ['Désignation' => '', 'Description' => '<p>Source description</p>', 'Taille' => 'M']);
+        $launcher = $this->launcher(new RecordingBus());
+        $runId = $launcher->launch($model->id, ['de_DE'])->progress->runId;
+
+        $gateway = new ScriptedGateway([$this->translation([$a])]);
+        $this->runner($gateway)->run($runId);
+
+        $sheets = new WritingSheetRepository();
+        self::assertCount(1, $gateway->requests);
+        self::assertSame('', (string) $this->titleOf($a), 'the default language has no title to translate');
+        self::assertSame('<p>Beschreibung '.$a.'</p>', ProductI18nQuery::create()->filterById($a)->filterByLocale('de_DE')->findOne()->getDescription());
+        self::assertSame(['title'], $sheets->emptyTexts($a, 'de_DE'), 'the language still has no title: the translation had none to give');
+        self::assertSame([], $sheets->missingTexts($a, 'de_DE'), 'it is not asked for again');
+        self::assertSame([], $sheets->waitingFor($model->id, ['de_DE']), 'the sheet does not wait');
+        self::assertSame(0, $launcher->estimate($model->id, ['de_DE'])->sheets, 'nor is it counted by the estimate');
+        self::assertSame(SheetStatus::Imported, (new SheetStateRepository())->statusOf($a), 'an empty text is not a reason to review the sheet');
+
+        ProductI18nQuery::create()->filterById($a)->filterByLocale('fr_FR')->update(['Title' => 'Titre corrigé à la main']);
+        ProductI18nTableMap::clearInstancePool();
+
+        self::assertSame([$a], $sheets->waitingFor($model->id, ['de_DE']), 'the text it was translated from changed: the sheet waits again');
+        self::assertSame(1, $launcher->estimate($model->id, ['de_DE'])->sheets);
+        self::assertSame(['title'], $sheets->missingTexts($a, 'de_DE'));
+    }
+
+    public function testAShortDescriptionLeftEmptyIsNotAskedForAgainUntilTheDefaultOneChanges(): void
+    {
+        $model = $this->supplierModel();
+        $a = $this->importRow('A', ['Désignation' => 'Source A', 'Taille' => 'M']);
+        $launcher = $this->launcher(new RecordingBus());
+        $this->runner(new ScriptedGateway([$this->answer([$a]), $this->translation([$a])]))->run($launcher->launch($model->id, ['de_DE'])->progress->runId);
+
+        $this->emptyByHand($a, 'chapo', 'Chapo');
+        $sheets = new WritingSheetRepository();
+        self::assertSame(['chapo'], $sheets->missingTexts($a, 'de_DE'), 'the language lacks the short description');
+
+        WritingItemQuery::create()->update(['Kept' => json_encode(['de_DE' => ['chapo' => WritingSheetRepository::leftEmptyReason('Written short description '.$a)]], \JSON_THROW_ON_ERROR)]);
+
+        self::assertSame([], $sheets->missingTexts($a, 'de_DE'), 'the translation left it empty: it is not asked for again');
+        self::assertSame([], $sheets->waitingFor($model->id, ['de_DE']));
+        self::assertSame(0, $launcher->estimate($model->id, ['de_DE'])->sheets);
+
+        ProductI18nQuery::create()->filterById($a)->filterByLocale('fr_FR')->update(['Chapo' => 'Chapô corrigé à la main']);
+        ProductI18nTableMap::clearInstancePool();
+
+        self::assertSame(['chapo'], $sheets->missingTexts($a, 'de_DE'), 'the short description it was translated from changed');
+        self::assertSame([$a], $sheets->waitingFor($model->id, ['de_DE']));
+        self::assertSame(1, $launcher->estimate($model->id, ['de_DE'])->sheets);
+    }
+
+    public function testATranslationThatGivesAnEmptyShortDescriptionIsRefusedNotRemembered(): void
+    {
+        $model = $this->supplierModel();
+        $a = $this->importRow('A', ['Désignation' => 'Source A', 'Taille' => 'M']);
+        $launcher = $this->launcher(new RecordingBus());
+        $runId = $launcher->launch($model->id, ['de_DE'])->progress->runId;
+        $withoutShortDescription = ScriptedGateway::structured(['sheets' => [[
+            'id' => $a,
+            'title' => 'Titel '.$a,
+            'chapo' => '',
+            'description' => '<p>Beschreibung '.$a.'</p>',
+            'meta_title' => 'Meta Titel '.$a,
+            'meta_description' => 'Meta Beschreibung '.$a,
+        ]]]);
+
+        $this->runner(new ScriptedGateway([$this->answer([$a]), $withoutShortDescription, $withoutShortDescription]))->run($runId);
+
+        self::assertSame(['writing' => AiCallFailed::invalidOutput()->getMessage()], (new SheetStateRepository())->reasonsOf($a), 'the sheet goes to review');
+        self::assertNull($this->titleOf($a, 'de_DE'), 'nothing of the translation is written');
+        self::assertSame([$a], (new WritingSheetRepository())->waitingFor($model->id, ['de_DE']), 'the sheet is still offered');
+    }
+
+    public function testASearchEngineTextKeptForWantOfATitleIsAskedAgainOnceTheLanguageHasATitle(): void
+    {
+        $model = $this->supplierModel();
+        $a = $this->importRow('A', ['Désignation' => 'Source A', 'Taille' => 'M']);
+        $launcher = $this->launcher(new RecordingBus());
+        $this->runner(new ScriptedGateway([$this->answer([$a]), $this->translation([$a])]))->run($launcher->launch($model->id, ['de_DE'])->progress->runId);
+
+        ProductI18nQuery::create()->filterById($a)->filterByLocale('de_DE')->update(['Title' => '']);
+        ProductI18nTableMap::clearInstancePool();
+        $this->runner(new ScriptedGateway([$this->translation([$a])]))->run($launcher->launch($model->id, ['de_DE'])->progress->runId);
+
+        $sheets = new WritingSheetRepository();
+        $kept = $this->keptOfTheLastRun($a);
+        self::assertSame(ProductTextWriter::NO_TITLE, $kept['de_DE']['meta_title'] ?? null, 'the search engine text waits for a title');
+        self::assertSame([], $sheets->waitingFor($model->id, ['de_DE']));
+
+        ProductI18nQuery::create()->filterById($a)->filterByLocale('de_DE')->update(['Title' => 'Titel von Hand', 'MetaTitle' => '']);
+        ProductI18nTableMap::clearInstancePool();
+
+        self::assertSame(['meta_title'], $sheets->missingTexts($a, 'de_DE'), 'the language has a title now: the refusal is not remembered');
+        self::assertSame([$a], $sheets->waitingFor($model->id, ['de_DE']));
+    }
+
+    public function testWhatAnEarlierRunKeptIsForgottenOnceALaterRunWroteTheLanguage(): void
+    {
+        $model = $this->supplierModel();
+        $a = $this->importRow('A', ['Désignation' => 'Source A', 'Taille' => 'M']);
+        $launcher = $this->launcher(new RecordingBus());
+        $this->runner(new ScriptedGateway([$this->answer([$a]), $this->translation([$a])]))->run($launcher->launch($model->id, ['de_DE'])->progress->runId);
+
+        self::assertSame(['fr_FR' => [], 'de_DE' => []], $this->keptOfTheLastRun($a), 'a run that kept nothing says so for each language it wrote');
+
+        $this->emptyByHand($a, 'meta_title', 'MetaTitle');
+        WritingItemQuery::create()->update(['Kept' => json_encode(['de_DE' => ['meta_title' => ManualEditGuard::REFUSAL]], \JSON_THROW_ON_ERROR)]);
+        $sheets = new WritingSheetRepository();
+
+        self::assertSame([], $sheets->missingTexts($a, 'de_DE'), 'an earlier run refused this text: it is not asked for');
+
+        $this->emptyByHand($a, 'chapo', 'Chapo');
+        $this->runner(new ScriptedGateway([$this->translation([$a])]))->run($launcher->launch($model->id, ['de_DE'])->progress->runId);
+
+        self::assertSame(['de_DE' => []], $this->keptOfTheLastRun($a), 'the later run wrote both texts and kept nothing');
+
+        $this->emptyByHand($a, 'meta_title', 'MetaTitle');
+
+        self::assertSame(['meta_title'], $sheets->missingTexts($a, 'de_DE'), 'the refusal of the earlier run is not remembered any more');
     }
 
     public function testAnInactiveOrDefaultLanguageCannotBeTicked(): void
@@ -785,5 +962,25 @@ final class WritingRunTest extends IntegrationTestCase
         self::assertSame('0.00050000', $costs->averagePerUnit($model->id), 'two calls of 0.001 for two sheets each');
         self::assertSame('0.00050000', $costs->averagePerUnit($model->id, WritingCostRepository::TRANSLATION));
         self::assertSame(1, WritingRunQuery::create()->count());
+    }
+
+    /**
+     * A text of a language emptied, and the fingerprint of what the module wrote in it forgotten, so that a later writing may fill it.
+     */
+    private function emptyByHand(int $productId, string $field, string $column): void
+    {
+        ProductI18nQuery::create()->filterById($productId)->filterByLocale('de_DE')->update([$column => '']);
+        FingerprintQuery::create()->filterByProductId($productId)->filterByField($field)->filterByLocale('de_DE')->delete();
+        ProductI18nTableMap::clearInstancePool();
+    }
+
+    /**
+     * @return array<string, array<string, string>> what the latest run kept, by language
+     */
+    private function keptOfTheLastRun(int $productId): array
+    {
+        $kept = WritingItemQuery::create()->filterByProductId($productId)->orderById(\Propel\Runtime\ActiveQuery\Criteria::DESC)->findOne()->getKept();
+
+        return null === $kept ? [] : json_decode($kept, true, 4, \JSON_THROW_ON_ERROR);
     }
 }

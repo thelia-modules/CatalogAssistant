@@ -16,6 +16,7 @@ namespace CatalogAssistant\Analysis;
 
 use CatalogAssistant\Profile\ProfileGenerator;
 use CatalogAssistant\Profile\ProfileProblem;
+use CatalogAssistant\Profile\PurchasePrice;
 use CatalogAssistant\Profile\WeightUnit;
 use CatalogAssistant\Supplier\FileDefinition;
 use CatalogAssistant\Supplier\FileLayout;
@@ -42,6 +43,7 @@ final readonly class AnalysisInterpreter
         private ProfileGenerator $profiles,
         private AnswerApplier $applier,
         private WeightUnit $weightUnit = new WeightUnit(),
+        private PurchasePrice $purchasePrice = new PurchasePrice(),
     ) {
     }
 
@@ -85,6 +87,7 @@ final readonly class AnalysisInterpreter
         $sampleRows = $this->sampleRows($main, $definitions[0], $joinKey);
 
         $proposals = $this->withWeightUnits($proposals, $acceptedRules, $sampleRows, $decimal);
+        $proposals = $this->withPurchasePrices($proposals, $acceptedRules);
 
         $this->checkRulesOnSample($acceptedRules, $sampleRows, $decimal, $errors);
 
@@ -452,6 +455,37 @@ final readonly class AnalysisInterpreter
             }
 
             return new Proposal($proposal->kind, $proposal->subject, $proposal->column, $proposal->parameters, $proposal->answer, $proposal->choices, $proposal->certainty, $proposal->reason, $proposal->rows, $proposal->creates, [...$proposal->details, 'weightUnit' => $unit]);
+        }, $proposals);
+    }
+
+    /**
+     * Marks the column proposed as a price whose header says it is a purchase price. Its question is asked and never accepted
+     * in a block (see Proposal) unless a coefficient proposed for the column covers it; the coefficient is a question of its
+     * own, that the merchant can refuse, and the question of the column is then asked again (see SeriesService).
+     *
+     * @param list<Proposal>             $proposals
+     * @param list<array<string, mixed>> $rules
+     *
+     * @return list<Proposal>
+     */
+    private function withPurchasePrices(array $proposals, array $rules): array
+    {
+        return array_map(function (Proposal $proposal) use ($rules): Proposal {
+            if (ProposalKind::Column !== $proposal->kind || !$this->purchasePrice->isPriceField($proposal->answer['field'] ?? null) || null === $proposal->column) {
+                return $proposal;
+            }
+
+            if (!$this->purchasePrice->looksLikeOne($proposal->column)) {
+                return $proposal;
+            }
+
+            $details = [...$proposal->details, Proposal::PURCHASE_PRICE => true];
+
+            if ($this->purchasePrice->isPriced($proposal->column, $rules)) {
+                $details[Proposal::PRICED_BY_RULE] = true;
+            }
+
+            return new Proposal($proposal->kind, $proposal->subject, $proposal->column, $proposal->parameters, $proposal->answer, $proposal->choices, $proposal->certainty, $proposal->reason, $proposal->rows, $proposal->creates, $details);
         }, $proposals);
     }
 

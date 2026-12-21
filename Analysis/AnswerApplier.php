@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Analysis;
 
+use CatalogAssistant\Profile\PurchasePrice;
 use CatalogAssistant\Profile\WeightUnit;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
 use CsvImporter\Mapping\CatalogField;
@@ -23,7 +24,8 @@ use CsvImporter\Mapping\CatalogField;
  * dictionaries for a family, a value or a reference, the default category. Nothing is saved here.
  *
  * Shapes of an answer, by kind:
- *  - column: {"field": <CatalogField value or "ignore">, "name": ?string, "locale": ?string}
+ *  - column: {"field": <CatalogField value or "ignore">, "name": ?string, "locale": ?string}; the question of a column that
+ *    looks like a purchase price also needs, for the price, {"price": "as-is"} or {"price": "coefficient", "factor": string, "ending": ?string}
  *  - rule, grouping, skipped_line: {"accept": bool}
  *  - default_category: {"category": ?string}
  *  - family, reference: {"category": string}
@@ -31,13 +33,16 @@ use CsvImporter\Mapping\CatalogField;
  */
 final readonly class AnswerApplier
 {
-    public function __construct(private WeightUnit $weightUnit = new WeightUnit())
-    {
+    public function __construct(
+        private WeightUnit $weightUnit = new WeightUnit(),
+        private PurchasePrice $purchasePrice = new PurchasePrice(),
+    ) {
     }
 
     /**
      * The model with every proposal answered the way it was proposed, columns first, then rules, grouping, lines to leave
-     * out, then the categories and values.
+     * out, then the categories and values. The price of a purchase price column is only mapped: how it becomes a selling
+     * price is the merchant's to say, and a model that still waits for it cannot be saved (see SeriesService).
      *
      * @param list<Proposal> $proposals
      *
@@ -50,7 +55,7 @@ final readonly class AnswerApplier
         foreach ($order as $kind) {
             foreach ($proposals as $proposal) {
                 if ($kind === $proposal->kind) {
-                    $model = $this->apply($model, $proposal, $proposal->answer);
+                    $model = ProposalKind::Column === $kind ? $this->column($model, $proposal, $proposal->answer, true) : $this->apply($model, $proposal, $proposal->answer);
                 }
             }
         }
@@ -78,8 +83,9 @@ final readonly class AnswerApplier
 
     /**
      * @param array<string, mixed> $answer
+     * @param bool                 $provisional the answer is the one the AI proposed, not the merchant's: a purchase price is mapped without a rule
      */
-    private function column(SupplierModelDefinition $model, Proposal $proposal, array $answer): SupplierModelDefinition
+    private function column(SupplierModelDefinition $model, Proposal $proposal, array $answer, bool $provisional = false): SupplierModelDefinition
     {
         $header = (string) $proposal->column;
         $field = (string) ($answer['field'] ?? '');
@@ -89,7 +95,7 @@ final readonly class AnswerApplier
         if ('ignore' === $field) {
             unset($columns[$header]);
 
-            return $model->withChanges(['profile' => $this->withWeightConversion([...$profile, 'columns' => $columns], $proposal, false)]);
+            return $model->withChanges(['profile' => $this->withPurchasePrice($this->withWeightConversion([...$profile, 'columns' => $columns], $proposal, false), $proposal, null)]);
         }
 
         $catalogField = CatalogField::tryFrom($field) ?? throw new InvalidAnswer('The target of a column is a field of the catalogue, or "ignore".');
@@ -119,8 +125,49 @@ final readonly class AnswerApplier
         }
 
         $columns[$header] = $target;
+        $profile = $this->withWeightConversion([...$profile, 'columns' => $columns], $proposal, CatalogField::Weight === $catalogField);
 
-        return $model->withChanges(['profile' => $this->withWeightConversion([...$profile, 'columns' => $columns], $proposal, CatalogField::Weight === $catalogField)]);
+        return $model->withChanges(['profile' => $provisional ? $profile : $this->withPurchasePrice($profile, $proposal, $this->purchasePrice->isPriceField($catalogField->value) ? $answer : null)]);
+    }
+
+    /**
+     * The way a purchase price becomes a selling price belongs to the answer of the question of its column: the coefficient
+     * is written with the answer "coefficient", and taken away whatever the answer is before, so that it never outlives it.
+     * Another field than a price needs no word about the price. A question that is not about a purchase price is left alone,
+     * and so is the coefficient of a column that a proposed coefficient covers, while the answer says nothing of the price:
+     * the question of that coefficient owns it. The coefficient is always after the rules that clean its column.
+     *
+     * @param array<string, mixed>      $profile
+     * @param array<string, mixed>|null $answer  the answer when the column stays a price, null when it does not
+     *
+     * @return array<string, mixed>
+     *
+     * @throws InvalidAnswer
+     */
+    private function withPurchasePrice(array $profile, Proposal $proposal, ?array $answer): array
+    {
+        if (!$proposal->isPurchasePrice() || null === $proposal->column) {
+            return $profile;
+        }
+
+        $how = $answer['price'] ?? null;
+
+        if (null !== $answer && null === $how && !$proposal->mustBeAnswered()) {
+            return $profile;
+        }
+
+        $column = $proposal->column;
+        $rules = $this->purchasePrice->withoutCoefficientOf($column, $profile['rules'] ?? []);
+
+        if (null !== $answer) {
+            if (PurchasePrice::COEFFICIENT === $how) {
+                $rules[] = $this->purchasePrice->ruleFor($column, $answer['factor'] ?? null, $answer['ending'] ?? null);
+            } elseif (PurchasePrice::AS_IT_STANDS !== $how) {
+                throw new InvalidAnswer('This column looks like a purchase price: say that it is imported as it stands, or give the coefficient that makes the selling price.');
+            }
+        }
+
+        return [...$profile, 'rules' => $this->purchasePrice->coefficientsLast($rules)];
     }
 
     /**
@@ -151,7 +198,7 @@ final readonly class AnswerApplier
             $rules = array_values(array_filter($rules, static fn (array $existing): bool => $existing !== $rule));
         }
 
-        return [...$profile, 'rules' => $rules];
+        return [...$profile, 'rules' => $this->purchasePrice->coefficientsLast($rules)];
     }
 
     /**
@@ -269,7 +316,7 @@ final readonly class AnswerApplier
 
         $rules[] = $rule;
 
-        return $model->withChanges(['profile' => [...$model->profile, 'rules' => $rules]]);
+        return $model->withChanges(['profile' => [...$model->profile, 'rules' => $this->purchasePrice->coefficientsLast($rules)]]);
     }
 
     /**

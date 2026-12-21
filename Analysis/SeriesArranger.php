@@ -17,7 +17,8 @@ namespace CatalogAssistant\Analysis;
 /**
  * Chooses the questions of a series: the proposals that create something in the shop come first (they never pass
  * without a question while there is room), then the ones that concern the most lines. At most
- * AnalysisBounds::MAXIMUM_QUESTIONS are asked, the others are applied with their best answer.
+ * AnalysisBounds::MAXIMUM_QUESTIONS are asked, the others are applied with their best answer. A proposal that must be
+ * answered by the merchant (see Proposal::mustBeAnswered) is always asked, whatever the limit.
  */
 final readonly class SeriesArranger
 {
@@ -37,7 +38,17 @@ final readonly class SeriesArranger
         usort($indexed, static fn (array $left, array $right): int => $right[1]->createsSomething() <=> $left[1]->createsSomething() ?: $right[1]->rows <=> $left[1]->rows ?: $left[1]->certainty <=> $right[1]->certainty ?: $left[0] <=> $right[0]);
 
         $ranked = array_map(static fn (array $entry): Proposal => $entry[1], $indexed);
+        $questions = \array_slice($ranked, 0, $limit);
+        $overflow = [];
 
-        return ['questions' => \array_slice($ranked, 0, $limit), 'overflow' => \array_slice($ranked, $limit)];
+        foreach (\array_slice($ranked, $limit) as $proposal) {
+            if ($proposal->mustBeAnswered()) {
+                $questions[] = $proposal;
+            } else {
+                $overflow[] = $proposal;
+            }
+        }
+
+        return ['questions' => $questions, 'overflow' => $overflow];
     }
 }

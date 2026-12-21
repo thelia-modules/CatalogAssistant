@@ -274,9 +274,10 @@ final readonly class WritingRunner
                 unset($live[$productId], $sourceTexts[$productId]);
             }
 
-            foreach ($sourceTexts as $productId => $unused) {
-                $write = $this->writer->write($productId, $locale, $translated[$productId] ?? [], [], true);
-                $this->afterWrite($run, $group[$productId], $model, $locale, $write);
+            foreach ($sourceTexts as $productId => $defaultTexts) {
+                $retitle = WritingMode::Rewrite === $model->writing->mode && $this->writer->isWrittenByTheModule($productId, $default, SheetTexts::TITLE);
+                $write = $this->writer->write($productId, $locale, $translated[$productId] ?? [], [], true, $retitle);
+                $this->afterWrite($run, $group[$productId], $model, $locale, $write, $this->leftEmpty($productId, $locale, $write, $defaultTexts));
                 $this->runs->localeDone($run, $group[$productId], $locale);
             }
         }
@@ -360,13 +361,38 @@ final readonly class WritingRunner
         return array_map(static fn (SheetTexts $sheetTexts): array => $sheetTexts->values, $authored->texts);
     }
 
-    private function afterWrite(WritingRun $run, WritingItem $item, SupplierModelDefinition $model, string $locale, TextWrite $write): void
+    /**
+     * The texts the default language holds and the translation left empty in the language: the sheet is not offered
+     * again for them while the text of the default language stays what it was. A text refused by the writer is already
+     * remembered with its reason.
+     *
+     * @param array<string, string> $defaultTexts the texts of the default language the translation started from
+     *
+     * @return array<string, string> the reason to remember, by field
+     */
+    private function leftEmpty(int $productId, string $locale, TextWrite $write, array $defaultTexts): array
     {
+        $empty = [];
+
+        foreach ($this->sheets->emptyTexts($productId, $locale) as $field) {
+            if (!isset($write->kept[$field])) {
+                $empty[$field] = WritingSheetRepository::leftEmptyReason($defaultTexts[$field] ?? '');
+            }
+        }
+
+        return $empty;
+    }
+
+    /**
+     * @param array<string, string> $remembered what a translation left empty: remembered, but not a reason to review the sheet
+     */
+    private function afterWrite(WritingRun $run, WritingItem $item, SupplierModelDefinition $model, string $locale, TextWrite $write, array $remembered = []): void
+    {
+        $this->runs->keep($run, $item, $locale, $write->kept + $remembered);
+
         if ([] === $write->kept) {
             return;
         }
-
-        $this->runs->keep($run, $item, $locale, $write->kept);
 
         $reasons = [];
 

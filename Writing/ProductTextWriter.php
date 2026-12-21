@@ -72,9 +72,12 @@ final readonly class ProductTextWriter
      * @param array<string, string> $sourceTexts what the file says in this language, to tell a text of the file from a
      *                                           text typed by hand when the module never wrote the field
      * @param bool                  $translation a translation fills what is empty and what the module wrote: a text
-     *                                           that an import wrote is never replaced
+     *                                           that an import wrote is never replaced, except the title below
+     * @param bool                  $retitle     the module wrote the title of the default language: the title of the
+     *                                           language, if an import wrote it and nobody changed it since, is replaced
+     *                                           by the translation of that title, so that the two titles say the same
      */
-    public function write(int $productId, string $locale, array $texts, array $sourceTexts = [], bool $translation = false): TextWrite
+    public function write(int $productId, string $locale, array $texts, array $sourceTexts = [], bool $translation = false, bool $retitle = false): TextWrite
     {
         $product = ProductQuery::create()->findPk($productId);
 
@@ -101,7 +104,7 @@ final readonly class ProductTextWriter
                 continue;
             }
 
-            if ($translation && isset($current[$field]) && FingerprintOrigin::Import === $this->fingerprints->originOf($productId, null, $field, null, $locale)) {
+            if ($translation && isset($current[$field]) && FingerprintOrigin::Import === $this->fingerprints->originOf($productId, null, $field, null, $locale) && !($retitle && SheetTexts::TITLE === $field && $this->untouched($productId, $locale, $field, $current[$field]))) {
                 continue;
             }
 
@@ -166,6 +169,25 @@ final readonly class ProductTextWriter
         }
 
         return new TextWrite(array_keys($changed), $kept);
+    }
+
+    /**
+     * True when the module wrote the text of a field and nobody changed it since.
+     */
+    public function isWrittenByTheModule(int $productId, string $locale, string $field): bool
+    {
+        $current = $this->current($productId, $locale)[$field] ?? null;
+
+        return null !== $current
+            && FingerprintOrigin::Writing === $this->fingerprints->originOf($productId, null, $field, null, $locale)
+            && $this->untouched($productId, $locale, $field, $current);
+    }
+
+    private function untouched(int $productId, string $locale, string $field, string $current): bool
+    {
+        $fingerprint = $this->fingerprints->find($productId, null, $field, null, $locale);
+
+        return null !== $fingerprint && hash_equals($fingerprint, $this->fingerprints->hashOf($current));
     }
 
     private function mayOverwrite(int $productId, string $locale, string $field, ?string $current, ?string $sourceText): bool

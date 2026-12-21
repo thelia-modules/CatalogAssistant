@@ -21,12 +21,14 @@ use CatalogAssistant\Admin\ScreenRenderer;
 use CatalogAssistant\Analysis\InvalidAnswer;
 use CatalogAssistant\Analysis\OpenQuestionsRemain;
 use CatalogAssistant\Analysis\ProposalKind;
+use CatalogAssistant\Analysis\PurchasePriceUnanswered;
 use CatalogAssistant\Analysis\Question;
 use CatalogAssistant\Analysis\RevisionRefused;
 use CatalogAssistant\Analysis\Series;
 use CatalogAssistant\Analysis\SeriesRepository;
 use CatalogAssistant\Analysis\SeriesService;
 use CatalogAssistant\Deposit\SeriesDeposits;
+use CatalogAssistant\Profile\PurchasePrice;
 use CatalogAssistant\Supplier\InvalidSupplierModel;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -189,6 +191,8 @@ final readonly class SeriesController
 
         try {
             $model = $this->service->finish($id, '1' === $request->request->get('accept_unanswered'));
+        } catch (PurchasePriceUnanswered $priced) {
+            return $this->toTheThread($this->feedback->back($request, 'catalogassistant.series.show', ['id' => $id], '%count% column(s) that look like a purchase price have no answer: the proposed answers never answer them', ['%count%' => $priced->columns]));
         } catch (OpenQuestionsRemain $remaining) {
             return $this->toTheThread($this->feedback->back($request, 'catalogassistant.series.show', ['id' => $id], '%count% question(s) are still open: answer them, or tick the box to take the proposed answers', ['%count%' => $remaining->open]));
         } catch (InvalidSupplierModel|InvalidAnswer $refused) {
@@ -243,7 +247,9 @@ final readonly class SeriesController
         $text = static fn (string $key): ?string => isset($posted[$key]) && \is_string($posted[$key]) ? trim($posted[$key]) : null;
 
         return match ($question->proposal->kind) {
-            ProposalKind::Column => ['field' => (string) $text('field'), 'name' => '' === $text('name') ? null : $text('name'), 'locale' => '' === $text('locale') ? null : $text('locale')],
+            ProposalKind::Column => PurchasePrice::COEFFICIENT === $text('price') && $question->proposal->mustBeAnswered()
+                ? ['field' => (string) ($question->proposal->answer['field'] ?? ''), 'price' => PurchasePrice::COEFFICIENT, 'factor' => (string) $text('factor'), 'ending' => '' === $text('ending') ? null : $text('ending')]
+                : ['field' => (string) $text('field'), 'name' => '' === $text('name') ? null : $text('name'), 'locale' => '' === $text('locale') ? null : $text('locale')],
             ProposalKind::Rule, ProposalKind::Grouping, ProposalKind::SkippedLine => ['accept' => '1' === $text('accept')],
             ProposalKind::DefaultCategory, ProposalKind::Family, ProposalKind::Reference => ['category' => $text('category')],
             ProposalKind::AttributeValue => ['value' => (string) $text('value')],
@@ -267,6 +273,7 @@ final readonly class SeriesController
 
         return match (true) {
             ProposalKind::Column === $proposal->kind && 'ignore' === $choice => ['field' => 'ignore'],
+            ProposalKind::Column === $proposal->kind && $proposal->mustBeAnswered() && PurchasePrice::AS_IT_STANDS === $choice => ['field' => (string) ($proposal->answer['field'] ?? ''), 'price' => PurchasePrice::AS_IT_STANDS],
             \in_array($proposal->kind, [ProposalKind::Rule, ProposalKind::Grouping, ProposalKind::SkippedLine], true) && \in_array($choice, ['yes', 'no'], true) => ['accept' => 'yes' === $choice],
             null !== $other && ProposalKind::AttributeValue === $proposal->kind => ['value' => $other],
             null !== $other && \in_array($proposal->kind, [ProposalKind::DefaultCategory, ProposalKind::Family, ProposalKind::Reference], true) => ['category' => $other],

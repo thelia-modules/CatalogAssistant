@@ -501,17 +501,23 @@ final class DepositScreensTest extends DepositScreenTestCase
         $this->client->followRedirect();
         self::assertStringContainsString('answered as proposed', $this->client->getCrawler()->filter('[data-testid="bo-flash-success"]')->text());
         $page = $this->get($seriesUri);
-        self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-question"]'), 'only the grouping is under the threshold');
+        self::assertCount(2, $page->filter('[data-testid="catalog-assistant-series-question"]'), 'the grouping is under the threshold, and the price that looks like a purchase price is never accepted in a block');
         self::assertSame('Reference', trim($page->filter('[data-testid="catalog-assistant-series-column-target"]')->first()->text()), 'the answered column is written in the model');
-        self::assertCount(0, $page->filter('[data-testid="catalog-assistant-series-column-proposed"]'));
-        self::assertSame('grouping', $page->filter('[data-testid="catalog-assistant-series-question"]')->attr('data-kind'));
+        self::assertSame(['grouping', 'column'], $page->filter('[data-testid="catalog-assistant-series-question"]')->each(static fn (Crawler $node): ?string => $node->attr('data-kind')));
 
         $this->post($seriesUri.'/finish', ['_token' => $this->token()]);
         $this->client->followRedirect();
-        self::assertStringContainsString('still open', $this->client->getCrawler()->filter('[data-testid="bo-flash-error"]')->text());
+        self::assertStringContainsString('purchase price', $this->client->getCrawler()->filter('[data-testid="bo-flash-error"]')->text());
         self::assertNull((new SupplierModelRepository())->findByName('Tarif supplier'));
 
-        $this->post($seriesUri.'/answer', ['_token' => $this->token(), 'question' => $page->filter('[data-testid="catalog-assistant-series-question"]')->attr('data-question'), 'answer' => ['accept' => '1']]);
+        $this->post($seriesUri.'/answer', ['_token' => $this->token(), 'question' => $page->filter('[data-testid="catalog-assistant-series-question"][data-kind="grouping"]')->attr('data-question'), 'answer' => ['accept' => '1']]);
+        $this->client->followRedirect();
+        self::assertCount(1, $this->client->getCrawler()->filter('[data-testid="catalog-assistant-series-question"]'), 'the price is still to answer');
+        $this->post($seriesUri.'/finish', ['_token' => $this->token()]);
+        $this->client->followRedirect();
+        self::assertStringContainsString('purchase price', $this->client->getCrawler()->filter('[data-testid="bo-flash-error"]')->text());
+
+        $this->post($seriesUri.'/answer', ['_token' => $this->token(), 'question' => $page->filter('[data-testid="catalog-assistant-series-question"][data-kind="column"]')->attr('data-question'), 'choice' => 'as-is']);
         $this->client->followRedirect();
         self::assertCount(0, $this->client->getCrawler()->filter('[data-testid="catalog-assistant-series-question"]'));
 

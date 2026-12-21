@@ -190,7 +190,7 @@ final class SeriesScreensTest extends DepositScreenTestCase
 
         // Answer everything before it, so that the family is the current question.
         foreach (AnalysisQuestionQuery::create()->filterBySeriesId($series)->filterByStatus('open')->filterById($family->getId(), Criteria::NOT_EQUAL)->find() as $other) {
-            $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $other->getId(), 'choice' => 'proposed']);
+            $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $other->getId(), 'choice' => str_contains((string) $other->getProposal(), '"purchasePrice":true') ? 'as-is' : 'proposed']);
         }
 
         $page = $this->get($uri);
@@ -231,6 +231,7 @@ final class SeriesScreensTest extends DepositScreenTestCase
     {
         ['series' => $series] = $this->analysedSeries();
         $uri = '/admin/catalog-assistant/series/'.$series;
+        $this->answerThePurchasePrice($series);
         $this->post($uri.'/finish', ['_token' => $this->token(), 'accept_unanswered' => '1']);
         $page = $this->get($uri);
 
@@ -285,6 +286,12 @@ final class SeriesScreensTest extends DepositScreenTestCase
         $seriesUri = '/admin/catalog-assistant/series/'.$series;
         $models = SupplierModelQuery::create()->count();
 
+        $this->post($seriesUri.'/finish', ['_token' => $this->token(), 'accept_unanswered' => '1']);
+        $this->client->followRedirect();
+        self::assertStringContainsString('purchase price', $this->client->getCrawler()->filter('[data-testid="bo-flash-error"]')->text(), 'the box never answers the question of a purchase price');
+        self::assertSame($models, SupplierModelQuery::create()->count());
+
+        $this->answerThePurchasePrice($series);
         $this->post($seriesUri.'/finish', ['_token' => $this->token()]);
         $this->client->followRedirect();
         self::assertStringContainsString('still open', $this->client->getCrawler()->filter('[data-testid="bo-flash-error"]')->text());
@@ -550,6 +557,101 @@ final class SeriesScreensTest extends DepositScreenTestCase
         self::assertCount(1, $notes, 'the question of the weight column says it');
         self::assertSame('Si c\'est le poids, il est converti de g en kg, l\'unité du poids dans le catalogue', trim($notes->text()));
         self::assertCount(0, $page->filter('[data-state="next"] [data-testid="catalog-assistant-series-weight-note"]'), 'only the question asked shows it');
+    }
+
+    public function testTheQuestionOfAPurchasePriceOffersThreeAnswersAndIsWordedInTheLanguageOfTheInterface(): void
+    {
+        ['series' => $series, 'question' => $question] = $this->purchasePriceSeries();
+        $uri = '/admin/catalog-assistant/series/'.$series;
+
+        $page = $this->get($uri);
+        $current = $page->filter('[data-state="current"]');
+
+        self::assertSame((string) $question, $current->attr('data-question'));
+        self::assertCount(1, $current->filter('[data-testid="catalog-assistant-series-purchase-note"]'));
+        self::assertStringContainsString('looks like a purchase price', $current->filter('[data-testid="catalog-assistant-series-purchase-note"]')->text());
+        self::assertSame(['as-is', 'ignore'], $current->filter('[data-testid="catalog-assistant-series-choice"]')->each(static fn (Crawler $node): string => (string) $node->attr('data-choice')), 'no button takes the proposed answer');
+        self::assertSame(['0', '0'], $current->filter('[data-testid="catalog-assistant-series-choice"]')->each(static fn (Crawler $node): string => (string) $node->attr('data-proposed')));
+        self::assertCount(1, $current->filter('[data-testid="catalog-assistant-series-coefficient-form"] input[name="answer[factor]"]'));
+        self::assertCount(1, $current->filter('[data-testid="catalog-assistant-series-coefficient-form"] input[name="answer[ending]"]'));
+        self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-accept-all"][disabled]'), 'nothing is above the threshold, the button is disabled');
+
+        $this->useInterfaceLanguage('fr_FR');
+        $this->loginAs($this->factory->admin(['locale' => 'fr_FR']));
+        $current = $this->get($uri)->filter('[data-state="current"]');
+
+        self::assertStringContainsString('ressemble à un prix d\'achat', $current->filter('[data-testid="catalog-assistant-series-purchase-note"]')->text());
+        self::assertSame(['Prix de vente tel quel', 'Ne pas importer le prix'], $current->filter('[data-testid="catalog-assistant-series-choice"]')->each(static fn (Crawler $node): string => trim(preg_replace('/\s+/u', ' ', $node->text()) ?? '')));
+        self::assertSame('Appliquer un coefficient', trim($current->filter('[data-testid="catalog-assistant-series-apply-coefficient"]')->text()));
+    }
+
+    public function testThePurchasePriceIsAnsweredByACoefficientOrByThePriceAsItStandsAndNeverByTheProposedAnswer(): void
+    {
+        ['series' => $series, 'question' => $question, 'model' => $model] = $this->purchasePriceSeries();
+        $uri = '/admin/catalog-assistant/series/'.$series;
+        $rules = static fn (): array => array_values(array_filter((new SupplierModelRepository())->find($model)->profile['rules'] ?? [], static fn (array $rule): bool => 'Prix achat' === ($rule['column'] ?? null)));
+
+        $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $question, 'choice' => 'proposed']);
+        $page = $this->client->followRedirect();
+        self::assertStringContainsString('This answer cannot be used', $page->filter('[data-testid="bo-flash-error"]')->text());
+
+        $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $question, 'answer' => ['field' => 'price']]);
+        $page = $this->client->followRedirect();
+        self::assertStringContainsString('purchase price', $page->filter('[data-testid="bo-flash-error"]')->text(), 'the free field alone does not say what the price becomes');
+        self::assertSame([], $rules());
+
+        $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $question, 'answer' => ['price' => 'coefficient', 'factor' => 'twice', 'ending' => '']]);
+        $page = $this->client->followRedirect();
+        self::assertStringContainsString('The factor is a number from 1 to 10', $page->filter('[data-testid="bo-flash-error"]')->text());
+
+        $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $question, 'answer' => ['price' => 'coefficient', 'factor' => '0.8', 'ending' => '']]);
+        $page = $this->client->followRedirect();
+        self::assertStringContainsString('The factor is a number from 1 to 10', $page->filter('[data-testid="bo-flash-error"]')->text(), 'a selling price under the purchase price is refused');
+        self::assertSame([], $rules());
+
+        $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $question, 'answer' => ['price' => 'coefficient', 'factor' => '1,8', 'ending' => '0.90']]);
+        $page = $this->client->followRedirect();
+
+        self::assertSame([['type' => 'coefficient', 'column' => 'Prix achat', 'factor' => '1.8', 'ending' => '0.90']], $rules(), 'the field comes from the question, not from the page');
+        self::assertSame('price', (new SupplierModelRepository())->find($model)->profile['columns']['Prix achat']['field']);
+        self::assertStringContainsString('multiplied by 1.8', $page->filter('[data-testid="catalog-assistant-series-given"][data-question="'.$question.'"]')->text());
+    }
+
+    public function testTheBlockAnswerAndTheBoxThatTakesTheProposalsNeverAnswerAPurchasePrice(): void
+    {
+        ['series' => $series, 'question' => $question, 'model' => $model] = $this->purchasePriceSeries();
+        $uri = '/admin/catalog-assistant/series/'.$series;
+        $before = $this->state($series);
+
+        $this->post($uri.'/accept-all', ['_token' => $this->token()]);
+        $this->client->followRedirect();
+        self::assertSame($before, $this->state($series), 'the block answer leaves the question open');
+
+        $this->post($uri.'/finish', ['_token' => $this->token(), 'accept_unanswered' => '1']);
+        $page = $this->client->followRedirect();
+
+        self::assertStringContainsString('purchase price', $page->filter('[data-testid="bo-flash-error"]')->text());
+        self::assertSame($before, $this->state($series), 'the series stays open');
+        self::assertSame([], array_values(array_filter((new SupplierModelRepository())->find($model)->profile['rules'] ?? [], static fn (array $rule): bool => 'Prix achat' === ($rule['column'] ?? null))));
+
+        $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $question, 'choice' => 'ignore']);
+        $this->client->followRedirect();
+        $this->post($uri.'/finish', ['_token' => $this->token(), 'accept_unanswered' => '1']);
+
+        self::assertArrayNotHasKey('Prix achat', (new SupplierModelRepository())->find($model)->profile['columns'], 'no price is imported');
+        self::assertSame('closed', AnalysisSeriesQuery::create()->findPk($series)->getStatus());
+    }
+
+    /**
+     * @return array{series: int, question: int, model: int}
+     */
+    private function purchasePriceSeries(): array
+    {
+        $model = (int) $this->savedModel('Price supplier '.uniqid())->id;
+        $price = new Proposal(ProposalKind::Column, 'Prix achat', 'Prix achat', ['%column%' => 'Prix achat', '%target%' => 'price'], ['field' => 'price', 'name' => null, 'locale' => null], [], 0.97, 'The header says so', 12, false, [Proposal::PURCHASE_PRICE => true]);
+        $series = (new SeriesRepository())->create('Price series', 'en_US', $model, null, [$price]);
+
+        return ['series' => $series, 'question' => (int) AnalysisQuestionQuery::create()->filterBySeriesId($series)->findOne()->getId(), 'model' => $model];
     }
 
     public function testTheSentencesNameTheFieldsOfTheSheetAndNotTheirCodes(): void

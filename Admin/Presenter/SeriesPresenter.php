@@ -24,6 +24,7 @@ use CatalogAssistant\Analysis\Series;
 use CatalogAssistant\Analysis\SeriesRepository;
 use CatalogAssistant\Deposit\Deposit;
 use CatalogAssistant\Deposit\SeriesDeposits;
+use CatalogAssistant\Profile\PurchasePrice;
 use CatalogAssistant\Profile\WeightUnit;
 use CatalogAssistant\Recognition\SupplierRecognizer;
 use CatalogAssistant\Supplier\InvalidSupplierModel;
@@ -63,6 +64,7 @@ final readonly class SeriesPresenter
         private FieldLabel $fieldLabels,
         private TranslatorInterface $translator,
         private ProposalSentence $sentences,
+        private PurchasePrice $prices = new PurchasePrice(),
     ) {
     }
 
@@ -246,6 +248,7 @@ final readonly class SeriesPresenter
         $parameters = ProposalKind::Column === $proposal->kind ? [...$sentence['parameters'], '%target%' => $this->fieldLabels->ofAnswer($proposal->answer)] : $sentence['parameters'];
         $weightUnit = $proposal->details['weightUnit'] ?? null;
         $weightNote = ProposalKind::Column === $proposal->kind && \is_string($weightUnit) ? $this->translator->trans(WeightUnit::NOTE, ['%unit%' => $weightUnit], self::DOMAIN) : null;
+        $purchase = ProposalKind::Column === $proposal->kind && $proposal->mustBeAnswered();
 
         return [
             'id' => $question->id,
@@ -261,6 +264,8 @@ final readonly class SeriesPresenter
             'rows' => $proposal->rows,
             'reason' => $this->sentences->reason($proposal),
             'weight_note' => $weightNote,
+            'purchase' => $purchase,
+            'purchase_note' => $purchase ? $this->translator->trans(PurchasePrice::NOTE, [], self::DOMAIN) : null,
             'creates' => $proposal->createsSomething(),
             'answer' => $proposal->answer,
             'prefill' => $revised ? $question->given : $proposal->answer,
@@ -299,7 +304,10 @@ final readonly class SeriesPresenter
             case 'column':
                 $field = (string) ($proposal->answer['field'] ?? 'ignore');
 
-                if ('ignore' === $field) {
+                if ($proposal->mustBeAnswered()) {
+                    $buttons[] = ['choice' => PurchasePrice::AS_IT_STANDS, 'key' => 'The selling price, as it stands', 'parameters' => [], 'proposed' => false];
+                    $buttons[] = ['choice' => 'ignore', 'key' => 'Do not import the price', 'parameters' => [], 'proposed' => false];
+                } elseif ('ignore' === $field) {
                     $buttons[] = ['choice' => 'proposed', 'key' => 'Leave this column out', 'parameters' => [], 'proposed' => true];
                 } else {
                     $buttons[] = ['choice' => 'proposed', 'key' => 'It holds: %target%', 'parameters' => ['%target%' => $this->fieldLabels->ofAnswer($proposal->answer)], 'proposed' => true];
@@ -339,6 +347,12 @@ final readonly class SeriesPresenter
     private function givenText(Proposal $proposal, array $given): array
     {
         $offered = static fn (string $name): bool => ($proposal->answer[$name] ?? null) === ($given[$name] ?? null) || \in_array($given[$name] ?? null, $proposal->choices, true);
+
+        if (ProposalKind::Column === $proposal->kind && $proposal->mustBeAnswered() && $this->prices->isPriceField($given['field'] ?? null)) {
+            return PurchasePrice::COEFFICIENT === ($given['price'] ?? null)
+                ? ['key' => 'Selling price: the purchase price multiplied by %factor%', 'parameters' => ['%factor%' => str_replace(',', '.', trim((string) ($given['factor'] ?? '')))], 'other' => false]
+                : ['key' => 'The selling price, as it stands', 'parameters' => [], 'other' => false];
+        }
 
         return match ($this->form($proposal->kind)) {
             'column' => 'ignore' === ($given['field'] ?? null)

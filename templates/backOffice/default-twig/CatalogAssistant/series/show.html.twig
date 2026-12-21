@@ -89,6 +89,9 @@
                 {% if question.weight_note %}
                     <p class="small text-body-secondary mb-2 text-break" data-testid="catalog-assistant-series-weight-note">{{ question.weight_note }}</p>
                 {% endif %}
+                {% if question.purchase_note %}
+                    <p class="small text-warning-emphasis mb-2 text-break" data-testid="catalog-assistant-series-purchase-note">{{ question.purchase_note }}</p>
+                {% endif %}
                 {% if question.example %}
                     <p class="small text-body-secondary mb-2 text-break" data-testid="catalog-assistant-series-example">{{ 'Example from the file:'|trans({}, domain) }} <code>{{ question.example.parent }}</code> {{ 'gathers'|trans({}, domain) }} {% for member in question.example.members %}<code>{{ member }}</code> {% endfor %}</p>
                 {% endif %}
@@ -111,6 +114,24 @@
                             </details>
                         {% endif %}
                     </div>
+                    {% if question.purchase %}
+                        <form method="post" action="{{ action }}" class="row g-2 align-items-end mt-1" data-testid="catalog-assistant-series-coefficient-form" data-question="{{ question.id }}">
+                            <input type="hidden" name="_token" value="{{ assignToken() }}">
+                            <input type="hidden" name="question" value="{{ question.id }}">
+                            <input type="hidden" name="answer[price]" value="coefficient">
+                            <div class="col-auto">
+                                <label class="form-label small mb-0" for="catalog-assistant-series-factor-{{ question.id }}">{{ 'Coefficient (the selling price is the purchase price times it)'|trans({}, domain) }}</label>
+                                <input class="form-control form-control-sm" type="text" inputmode="decimal" size="6" required id="catalog-assistant-series-factor-{{ question.id }}" name="answer[factor]" value="{{ question.prefill.factor|default('') }}" placeholder="1.8" data-testid="catalog-assistant-series-factor">
+                            </div>
+                            <div class="col-auto">
+                                <label class="form-label small mb-0" for="catalog-assistant-series-ending-{{ question.id }}">{{ 'Rounded up to the ending (optional, like 0.90)'|trans({}, domain) }}</label>
+                                <input class="form-control form-control-sm" type="text" inputmode="decimal" size="6" id="catalog-assistant-series-ending-{{ question.id }}" name="answer[ending]" value="{{ question.prefill.ending|default('') }}" placeholder="0.90" data-testid="catalog-assistant-series-ending">
+                            </div>
+                            <div class="col-auto">
+                                <button type="submit" class="btn btn-sm btn-outline-primary ca-choice" data-testid="catalog-assistant-series-apply-coefficient">{{ 'Apply a coefficient'|trans({}, domain) }}</button>
+                            </div>
+                        </form>
+                    {% endif %}
                     {% if revising %}
                         <p class="small mt-2 mb-0"><a href="{{ path('catalogassistant.series.show', {id: series.id}) }}#series-question-{{ question.id }}" data-testid="catalog-assistant-series-revise-cancel">{{ 'Keep the answer'|trans({}, domain) }}</a></p>
                     {% endif %}

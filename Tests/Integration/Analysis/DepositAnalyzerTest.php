@@ -22,6 +22,7 @@ use CatalogAssistant\Analysis\OutcomeStatus;
 use CatalogAssistant\Analysis\ProposalKind;
 use CatalogAssistant\Analysis\ReviewMarkRepository;
 use CatalogAssistant\Analysis\SeriesRepository;
+use CatalogAssistant\Analysis\SeriesService;
 use CatalogAssistant\Analysis\ValueMatcher;
 use CatalogAssistant\Model\AnalysisQuestionQuery;
 use CatalogAssistant\Model\AnalysisSeriesQuery;
@@ -286,10 +287,11 @@ final class DepositAnalyzerTest extends IntegrationTestCase
 
         $open = (new SeriesRepository())->find($series->id)->openQuestions();
 
-        self::assertCount(1, $open, 'only the grouping is under the threshold');
-        self::assertSame(ProposalKind::Grouping, $open[0]->proposal->kind);
+        self::assertCount(2, $open, 'the grouping is under the threshold, and the purchase price is never accepted in a block');
+        self::assertSame([ProposalKind::Grouping, ProposalKind::Column], array_map(static fn ($question): ProposalKind => $question->proposal->kind, $open));
 
         $service->answer($open[0]->id, ['accept' => true]);
+        $this->answerThePurchasePrice($service, $series->id);
         $model = $service->finish($series->id);
 
         self::assertNotNull($model->id);
@@ -305,6 +307,15 @@ final class DepositAnalyzerTest extends IntegrationTestCase
         self::assertSame([], $next->requests, 'and costs no request');
     }
 
+    private function answerThePurchasePrice(SeriesService $service, int $seriesId): void
+    {
+        foreach ((new SeriesRepository())->find($seriesId)->openQuestions() as $question) {
+            if ($question->proposal->mustBeAnswered()) {
+                $service->answer($question->id, ['field' => 'price', 'price' => 'as-is']);
+            }
+        }
+    }
+
     public function testAnUnknownModelThatCannotBeImportedIsNotSavedWhenTheSeriesIsFinished(): void
     {
         $path = $this->writeFile('tarif.csv', "Référence;Désignation;Famille;Taille;Prix achat;Marque\nHJ-1-S;Casque;CASQUES JET;S;40,50;ACME\n");
@@ -318,6 +329,7 @@ final class DepositAnalyzerTest extends IntegrationTestCase
         $service = $this->seriesService();
 
         $service->answer($reference->id, ['field' => 'ignore']);
+        $this->answerThePurchasePrice($service, $series->id);
 
         $this->expectException(InvalidSupplierModel::class);
 
@@ -338,6 +350,7 @@ final class DepositAnalyzerTest extends IntegrationTestCase
         $outcome = $this->analyzer($gateway)->analyse('Taken name', [new \CatalogAssistant\Analysis\DepositInput($path, 'tarif.csv')], $this->locale());
         $service = $this->seriesService();
         $service->acceptAllAboveThreshold((int) $outcome->seriesId);
+        $this->answerThePurchasePrice($service, (int) $outcome->seriesId);
         $this->saveAcme('Taken name');
 
         $this->expectException(InvalidSupplierModel::class);

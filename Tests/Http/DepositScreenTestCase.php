@@ -310,4 +310,17 @@ abstract class DepositScreenTestCase extends WebIntegrationTestCase
     {
         $job->setStatus(JobStatus::Done->value)->setCreatedRows($created)->setFailedRows($failed)->save();
     }
+
+    /**
+     * The merchant says that the column that looks like a purchase price is the selling price: without that answer the
+     * series cannot be finished.
+     */
+    protected function answerThePurchasePrice(int $series): void
+    {
+        foreach ((new \CatalogAssistant\Analysis\SeriesRepository())->find($series)->openQuestions() as $question) {
+            if ($question->proposal->mustBeAnswered()) {
+                $this->post('/admin/catalog-assistant/series/'.$series.'/answer', ['_token' => $this->token(), 'question' => (string) $question->id, 'choice' => 'as-is']);
+            }
+        }
+    }
 }

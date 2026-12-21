@@ -129,6 +129,7 @@ final class DepositExclusionsScreenTest extends DepositScreenTestCase
 
         $link = (string) $page->filter('[data-testid="catalog-assistant-deposit-series-link"]')->attr('href');
         self::assertSame(1, preg_match('#/series/(\d+)$#', $link, $found));
+        $this->answerThePurchasePrice((int) $found[1]);
         $this->post('/admin/catalog-assistant/series/'.$found[1].'/finish', ['_token' => $this->token(), 'accept_unanswered' => '1']);
         $model = (new SupplierModelRepository())->findByName('Tarif supplier');
 

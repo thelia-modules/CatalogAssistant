@@ -30,6 +30,9 @@ use Thelia\Model\ProductQuery;
 final readonly class WritingSheetRepository
 {
     public const MAXIMUM_ROWS = 200;
+
+    /** What a translation that gave no text for a field is remembered as, with the hash of the text it started from */
+    public const LEFT_EMPTY = 'left empty';
     private const MAXIMUM_CELL_LENGTH = 4000;
 
     /**
@@ -208,8 +211,9 @@ final readonly class WritingSheetRepository
 
     /**
      * Among the sheets already written, those that lack a text in one of the languages (see missingTexts), unless the
-     * last writing of the sheet was refused for those very texts and nothing it was refused for has changed: asking
-     * for the translation again would pay for a text the writer refuses again.
+     * last writing of the sheet was refused for those very texts, or the last translation left them empty, and nothing
+     * it was refused for has changed: asking for the translation again would pay for a text the writer refuses again,
+     * or that the translation gives no more than the first time.
      *
      * @param list<int>    $productIds
      * @param list<string> $locales
@@ -226,14 +230,14 @@ final readonly class WritingSheetRepository
         $lacking = [];
 
         foreach (array_chunk($productIds, 500) as $chunk) {
-            $inDefault = $this->heldTexts($chunk, $default);
+            $inDefault = $this->textsOf($chunk, $default);
             $missing = [];
 
             foreach ($locales as $locale) {
-                $held = $this->heldTexts($chunk, $locale);
+                $held = $this->textsOf($chunk, $locale);
 
                 foreach ($chunk as $productId) {
-                    $absent = self::absent($inDefault[$productId] ?? [], $held[$productId] ?? []);
+                    $absent = self::absent(array_keys($inDefault[$productId] ?? []), array_keys($held[$productId] ?? []));
 
                     if ([] !== $absent) {
                         $missing[$productId][$locale] = $absent;
@@ -256,14 +260,39 @@ final readonly class WritingSheetRepository
     }
 
     /**
-     * The texts a sheet lacks in a language: the title when the language has none, and each text the default language
-     * holds that the language does not (the short and long descriptions and the texts for search engines).
+     * The texts of a sheet to ask for in a language: those it lacks (see emptyTexts), except the ones the last writing
+     * or translation of the sheet refused or left empty while the text it started from is still the same.
      *
      * @return list<string> fields
      */
     public function missingTexts(int $productId, string $locale): array
     {
-        return self::absent($this->heldTexts([$productId], Lang::getDefaultLanguage()->getLocale())[$productId] ?? [], $this->heldTexts([$productId], $locale)[$productId] ?? []);
+        return array_values(array_diff($this->emptyTexts($productId, $locale), $this->refusedTexts([$productId])[$productId][$locale] ?? []));
+    }
+
+    /**
+     * The texts a sheet lacks in a language: the title when the language has none, and each text the default language
+     * holds that the language does not (the short and long descriptions and the texts for search engines).
+     *
+     * @return list<string> fields
+     */
+    public function emptyTexts(int $productId, string $locale): array
+    {
+        return self::absent(array_keys($this->textsOf([$productId], Lang::getDefaultLanguage()->getLocale())[$productId] ?? []), array_keys($this->textsOf([$productId], $locale)[$productId] ?? []));
+    }
+
+    /**
+     * What is remembered when a translation gives no text for a field: the reason, bound to the text of the default
+     * language it started from.
+     */
+    public static function leftEmptyReason(string $defaultText): string
+    {
+        return self::LEFT_EMPTY.'#'.self::hashOf($defaultText);
+    }
+
+    private static function hashOf(string $text): string
+    {
+        return substr(hash('sha256', $text), 0, 16);
     }
 
     /**
@@ -288,23 +317,27 @@ final readonly class WritingSheetRepository
     /**
      * @param list<int> $productIds
      *
-     * @return array<int, list<string>> the fields that hold a text in the language, by product id
+     * @return array<int, array<string, string>> the texts the language holds, by field, by product id
      */
-    private function heldTexts(array $productIds, string $locale): array
+    private function textsOf(array $productIds, string $locale): array
     {
         $held = [];
         $columns = [SheetTexts::TITLE => 'Title', SheetTexts::CHAPO => 'Chapo', SheetTexts::DESCRIPTION => 'Description', SheetTexts::META_TITLE => 'MetaTitle', SheetTexts::META_DESCRIPTION => 'MetaDescription'];
 
         foreach (ProductI18nQuery::create()->filterById($productIds, Criteria::IN)->filterByLocale($locale)->select(['Id', ...array_values($columns)])->find()->toArray() as $row) {
-            $held[(int) $row['Id']] = array_keys(array_filter($columns, static fn (string $column): bool => '' !== (string) $row[$column]));
+            $held[(int) $row['Id']] = array_filter(array_map(static fn (string $column): string => (string) $row[$column], $columns), static fn (string $text): bool => '' !== $text);
         }
 
         return $held;
     }
 
     /**
-     * The texts the last writing of each product refused, by language, that it still refuses: the sheet was written, so
-     * its data has not changed since, and a product with no category still has none.
+     * The texts the last writing of each product, in each language, refused or left empty, that it still does. Only the
+     * last run that wrote the language counts (a run that wrote it and kept nothing records an empty list, which ends
+     * what an earlier run kept). The sheet was written, so its data has not changed since; a product with no category
+     * still has none; a language with no title still has none (the search engine texts wait for it); a text left empty
+     * is remembered with the hash of the text of the default language it was translated from, which must not have
+     * changed.
      *
      * @param list<int> $productIds
      *
@@ -319,23 +352,34 @@ final readonly class WritingSheetRepository
         $latest = [];
 
         foreach (WritingItemQuery::create()->filterByProductId($productIds, Criteria::IN)->orderById(Criteria::DESC)->select(['ProductId', 'Kept'])->find()->toArray() as $item) {
-            $latest[(int) $item['ProductId']] ??= $item['Kept'];
-        }
-
-        $refused = [];
-
-        foreach ($latest as $productId => $kept) {
-            if (null === $kept) {
+            if (null === $item['Kept']) {
                 continue;
             }
 
-            foreach (json_decode($kept, true, 4, \JSON_THROW_ON_ERROR) as $locale => $fields) {
+            foreach (json_decode($item['Kept'], true, 4, \JSON_THROW_ON_ERROR) as $locale => $fields) {
+                $latest[(int) $item['ProductId']][(string) $locale] ??= $fields;
+            }
+        }
+
+        $defaults = [] === $latest ? [] : $this->textsOf(array_keys($latest), Lang::getDefaultLanguage()->getLocale());
+        $refused = [];
+
+        foreach ($latest as $productId => $byLocale) {
+            foreach ($byLocale as $locale => $fields) {
                 foreach ($fields as $field => $reason) {
                     if (ProductTextWriter::NO_CATEGORY === $reason && 0 !== (ProductQuery::create()->findPk($productId)?->getDefaultCategoryId() ?? 0)) {
                         continue;
                     }
 
-                    $refused[$productId][(string) $locale][] = (string) $field;
+                    if (ProductTextWriter::NO_TITLE === $reason && isset($this->textsOf([$productId], (string) $locale)[$productId][SheetTexts::TITLE])) {
+                        continue;
+                    }
+
+                    if (str_starts_with((string) $reason, self::LEFT_EMPTY.'#') && $reason !== self::leftEmptyReason($defaults[$productId][$field] ?? '')) {
+                        continue;
+                    }
+
+                    $refused[$productId][$locale][] = (string) $field;
                 }
             }
         }

@@ -306,14 +306,13 @@ final readonly class WritingRunRepository
     }
 
     /**
+     * Records what the writing of a language kept, by field with its reason: an empty list says that the language was
+     * written in this run and that nothing was kept, so that what an earlier run kept for it is no longer remembered.
+     *
      * @param array<string, string> $kept reason by field
      */
     public function keep(WritingRun $run, WritingItem $item, string $locale, array $kept): void
     {
-        if ([] === $kept) {
-            return;
-        }
-
         $all = null === $item->getKept() ? [] : json_decode($item->getKept(), true, 4, \JSON_THROW_ON_ERROR);
         $all[$locale] = $kept;
         $encoded = json_encode($all, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE);

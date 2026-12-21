@@ -163,6 +163,14 @@ final readonly class SeriesRepository
         AnalysisQuestionQuery::create()->findPk($questionId)?->setStatus(Question::ANSWERED)->setGivenAnswer($this->encode($given))->save();
     }
 
+    /**
+     * Puts a question back among the open ones, with the proposal it is now asked with.
+     */
+    public function reopen(int $questionId, Proposal $proposal): void
+    {
+        AnalysisQuestionQuery::create()->findPk($questionId)?->setStatus(Question::OPEN)->setGivenAnswer(null)->setProposal($this->encode($proposal->toArray()))->save();
+    }
+
     public function updateProposedModel(int $seriesId, SupplierModelDefinition $model): void
     {
         AnalysisSeriesQuery::create()->findPk($seriesId)?->setProposedModel($this->encode($model->toArray()))->save();

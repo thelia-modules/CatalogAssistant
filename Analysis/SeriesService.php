@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace CatalogAssistant\Analysis;
 
 use CatalogAssistant\Profile\ProfileGenerator;
+use CatalogAssistant\Profile\PurchasePrice;
 use CatalogAssistant\Supplier\InvalidSupplierModel;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
 use CatalogAssistant\Supplier\SupplierModelRepository;
@@ -35,6 +36,7 @@ final readonly class SeriesService
         private MarkPlanner $planner,
         private ReviewMarkRepository $marks,
         private ProfileGenerator $profiles,
+        private PurchasePrice $prices = new PurchasePrice(),
     ) {
     }
 
@@ -56,7 +58,33 @@ final readonly class SeriesService
         $this->transactional(function () use ($series, $question, $answer): void {
             $this->store($series, $this->applier->apply($this->modelOf($series), $question->proposal, $answer));
             $this->series->markAnswered($question->id, $answer);
+            $this->askAgainTheColumnsWithoutPrice($series, $question, $answer);
         });
+    }
+
+    /**
+     * A coefficient the analysis proposed covers a column that looks like a purchase price. Refused, it leaves that column
+     * with no answer about its price: its question is marked again, and asked again when it was answered.
+     *
+     * @param array<string, mixed> $answer
+     */
+    private function askAgainTheColumnsWithoutPrice(Series $series, Question $refused, array $answer): void
+    {
+        $rule = $refused->proposal->details['rule'] ?? null;
+
+        if (ProposalKind::Rule !== $refused->proposal->kind || true === ($answer['accept'] ?? null) || !\is_array($rule) || PurchasePrice::COEFFICIENT !== ($rule['type'] ?? null)) {
+            return;
+        }
+
+        $priced = $rule['target'] ?? $rule['column'] ?? null;
+
+        foreach ($series->questions as $question) {
+            $proposal = $question->proposal;
+
+            if (ProposalKind::Column === $proposal->kind && $proposal->isPurchasePrice() && !$proposal->mustBeAnswered() && $priced === $proposal->column) {
+                $this->series->reopen($question->id, $proposal->withoutCoefficient());
+            }
+        }
     }
 
     /**
@@ -207,17 +235,26 @@ final readonly class SeriesService
 
     /**
      * Closes the series. With $acceptUnanswered, a question still open takes its proposed answer, and a proposal under the
-     * threshold of the model puts the sheets it touches in review at the next imports.
+     * threshold of the model puts the sheets it touches in review at the next imports. A column that looks like a purchase
+     * price is the exception: the series stays open until the merchant has answered its question, and until the final
+     * model gives the column a coefficient or the answer that it is a selling price.
      *
      * @return SupplierModelDefinition the model, saved
      *
      * @throws OpenQuestionsRemain
-     * @throws InvalidSupplierModel the model proposed for an unknown supplier cannot be imported as it stands, or its name is taken
+     * @throws PurchasePriceUnanswered
+     * @throws InvalidSupplierModel    the model proposed for an unknown supplier cannot be imported as it stands, or its name is taken
      */
     public function finish(int $seriesId, bool $acceptUnanswered = false): SupplierModelDefinition
     {
         $series = $this->openSeries($seriesId);
         $open = $series->openQuestions();
+
+        $priced = array_filter($open, static fn (Question $question): bool => $question->proposal->mustBeAnswered());
+
+        if ([] !== $priced) {
+            throw new PurchasePriceUnanswered(\count($priced));
+        }
 
         if ([] !== $open && !$acceptUnanswered) {
             throw new OpenQuestionsRemain(\count($open));
@@ -240,6 +277,12 @@ final readonly class SeriesService
                 }
             }
 
+            $unanswered = $this->unansweredPrices($series, $model);
+
+            if ($unanswered > 0) {
+                throw new PurchasePriceUnanswered($unanswered);
+            }
+
             if (null === $series->supplierModelId) {
                 $this->profiles->generate($model);
 
@@ -258,6 +301,35 @@ final readonly class SeriesService
 
             return $saved;
         });
+    }
+
+    /**
+     * The columns of the final model that look like a purchase price, are read as a price, and have neither a coefficient
+     * nor the answer that the price is the selling price.
+     */
+    private function unansweredPrices(Series $series, SupplierModelDefinition $model): int
+    {
+        $unanswered = 0;
+
+        foreach ($series->questions as $question) {
+            $proposal = $question->proposal;
+
+            if (ProposalKind::Column !== $proposal->kind || !$proposal->isPurchasePrice() || null === $proposal->column) {
+                continue;
+            }
+
+            $given = $question->isOpen() ? $proposal->answer : ($question->given ?? []);
+
+            if (!$this->prices->isPriceField($model->profile['columns'][$proposal->column]['field'] ?? null)) {
+                continue;
+            }
+
+            if (!$this->prices->isPriced($proposal->column, $model->profile['rules'] ?? []) && PurchasePrice::AS_IT_STANDS !== ($given['price'] ?? null)) {
+                ++$unanswered;
+            }
+        }
+
+        return $unanswered;
     }
 
     private function openSeries(int $seriesId): Series
