@@ -422,12 +422,14 @@ final class WritingRunTest extends IntegrationTestCase
 
         self::assertSame(['fr_FR' => [], 'de_DE' => []], $this->keptOfTheLastRun($a), 'a run that kept nothing says so for each language it wrote');
 
-        $this->emptyByHand($a, 'meta_title', 'MetaTitle');
+        ProductI18nQuery::create()->filterById($a)->filterByLocale('de_DE')->update(['MetaTitle' => '']);
+        ProductI18nTableMap::clearInstancePool();
         WritingItemQuery::create()->update(['Kept' => json_encode(['de_DE' => ['meta_title' => ManualEditGuard::REFUSAL]], \JSON_THROW_ON_ERROR)]);
         $sheets = new WritingSheetRepository();
 
-        self::assertSame([], $sheets->missingTexts($a, 'de_DE'), 'an earlier run refused this text: it is not asked for');
+        self::assertSame([], $sheets->missingTexts($a, 'de_DE'), 'an earlier run refused this text the module wrote and the merchant emptied: it is not asked for');
 
+        $this->emptyByHand($a, 'meta_title', 'MetaTitle');
         $this->emptyByHand($a, 'chapo', 'Chapo');
         $this->runner(new ScriptedGateway([$this->translation([$a])]))->run($launcher->launch($model->id, ['de_DE'])->progress->runId);
 

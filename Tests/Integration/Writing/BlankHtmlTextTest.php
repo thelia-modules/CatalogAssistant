@@ -15,8 +15,13 @@ declare(strict_types=1);
 namespace CatalogAssistant\Tests\Integration\Writing;
 
 use CatalogAssistant\Fingerprint\FingerprintRepository;
+use CatalogAssistant\Model\WritingItemQuery;
+use CatalogAssistant\Tests\Ai\ScriptedGateway;
 use CatalogAssistant\Writing\ProductTextWriter;
+use CatalogAssistant\Writing\WritingItemStatus;
+use CatalogAssistant\Writing\WritingRunRepository;
 use CatalogAssistant\Writing\WritingSheetRepository;
+use CatalogAssistant\Writing\WritingStatus;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Thelia\Domain\Catalog\Product\ProductFacade;
 use Thelia\Model\ProductI18n;
@@ -163,5 +168,68 @@ final class BlankHtmlTextTest extends IntegrationTestCase
         $id = $this->writtenSheet('<p>x</p>', '<p><img src="/media/size-guide.jpg"></p>');
 
         self::assertSame([], (new WritingSheetRepository())->emptyTexts($id, 'de_DE'));
+    }
+
+    /**
+     * What an earlier run, before an empty paragraph counted as no text, left behind: the sheet written, its texts of
+     * the language refused as typed by hand, the run done.
+     *
+     * @param list<string> $fields
+     */
+    private function rememberARefusal(int $productId, int $modelId, string $locale, array $fields): void
+    {
+        $run = (new WritingRunRepository())->create($modelId, [$locale], [$productId], null);
+        $refused = json_encode([$locale => array_fill_keys($fields, 'manually edited')], \JSON_THROW_ON_ERROR);
+        WritingItemQuery::create()->filterByRunId($run->getId())->update(['Status' => WritingItemStatus::Written->value, 'Kept' => $refused]);
+        $run->setStatus(WritingStatus::Done->value)->save();
+    }
+
+    public function testAnEmptyParagraphRefusedByAnEarlierRunIsAskedForAgainAndWritten(): void
+    {
+        $id = $this->writtenSheet('<p></p>', '<p></p>');
+        $this->rememberARefusal($id, $this->model->id, 'de_DE', ['chapo', 'description']);
+        $launcher = $this->launcher(new RecordingBus());
+
+        self::assertSame([$id], (new WritingSheetRepository())->waitingFor($this->model->id, ['de_DE']), 'nothing was typed by hand, nothing is remembered');
+        self::assertSame(1, $launcher->estimate($this->model->id, ['de_DE'])->sheets);
+        self::assertSame(['chapo', 'description'], (new WritingSheetRepository())->missingTexts($id, 'de_DE'));
+
+        $run = $launcher->launch($this->model->id, ['de_DE'])->progress->runId;
+        $this->runner(new ScriptedGateway([$this->translation([$id])]))->run($run);
+
+        $german = ProductI18nQuery::create()->filterById($id)->filterByLocale('de_DE')->findOne();
+        self::assertSame(['Kurzbeschreibung '.$id, '<p>Beschreibung '.$id.'</p>'], [$german->getChapo(), $german->getDescription()]);
+        self::assertSame([], (new WritingSheetRepository())->waitingFor($this->model->id, ['de_DE']));
+    }
+
+    public function testTheRefusalOfATextTheModuleWroteAndTheMerchantEmptiedIsKept(): void
+    {
+        $id = $this->writtenSheet('<p></p>', '<p>x</p>');
+        $this->writer()->write($id, 'de_DE', ['chapo' => 'Vom Modul geschrieben']);
+        ProductI18nQuery::create()->filterById($id)->filterByLocale('de_DE')->findOne()->setChapo('<p></p>')->save();
+        $this->rememberARefusal($id, $this->model->id, 'de_DE', ['chapo']);
+
+        self::assertSame([], (new WritingSheetRepository())->waitingFor($this->model->id, ['de_DE']), 'a text the module wrote, emptied by hand, is not paid for again each run');
+    }
+
+    public function testAnEmptyParagraphIsStillRefusedWhenTheTextOfTheLanguageIsTypedByHand(): void
+    {
+        $id = $this->writtenSheet('<p>Typed by hand</p>', '<p>x</p>');
+        $this->rememberARefusal($id, $this->model->id, 'de_DE', ['chapo']);
+
+        self::assertSame([], (new WritingSheetRepository())->waitingFor($this->model->id, ['de_DE']));
+    }
+
+    public function testADescriptionMadeOfOneImageIsLeftAloneByATranslationThatWritesTheOtherTexts(): void
+    {
+        $image = '<p><img src="/media/size-guide.jpg" alt=""></p>';
+        $id = $this->writtenSheet('<p></p>', $image);
+
+        $run = $this->launcher(new RecordingBus())->launch($this->model->id, ['de_DE'])->progress->runId;
+        $this->runner(new ScriptedGateway([$this->translation([$id])]))->run($run);
+
+        $german = ProductI18nQuery::create()->filterById($id)->filterByLocale('de_DE')->findOne();
+        self::assertSame('Kurzbeschreibung '.$id, $german->getChapo());
+        self::assertSame($image, $german->getDescription(), 'no fingerprint, not the text of the file: typed by hand');
     }
 }

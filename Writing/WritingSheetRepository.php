@@ -15,6 +15,8 @@ declare(strict_types=1);
 namespace CatalogAssistant\Writing;
 
 use CatalogAssistant\Ai\UntrustedText;
+use CatalogAssistant\Fingerprint\FingerprintRepository;
+use CatalogAssistant\Listener\ManualEditGuard;
 use CatalogAssistant\Model\Map\WritingSheetTableMap;
 use CatalogAssistant\Model\WritingItemQuery;
 use CatalogAssistant\Model\WritingSheet;
@@ -398,6 +400,10 @@ final readonly class WritingSheetRepository
                         continue;
                     }
 
+                    if (ManualEditGuard::REFUSAL === $reason && $this->mayNowBeWritten($productId, (string) $locale, (string) $field)) {
+                        continue;
+                    }
+
                     if (str_starts_with((string) $reason, self::LEFT_EMPTY.'#') && $reason !== self::leftEmptyReason($defaults[$productId][$field] ?? '')) {
                         continue;
                     }
@@ -408,6 +414,16 @@ final readonly class WritingSheetRepository
         }
 
         return $refused;
+    }
+
+    /**
+     * A refusal as edited by hand is only remembered for a field the module wrote (it has a fingerprint for it): the
+     * field is only asked for when it holds no text, and without a fingerprint the writer fills such a field, an empty
+     * paragraph included.
+     */
+    private function mayNowBeWritten(int $productId, string $locale, string $field): bool
+    {
+        return null === (new FingerprintRepository())->find($productId, null, $field, null, $locale);
     }
 
     public function markWritten(int $productId, string $fingerprint): void
