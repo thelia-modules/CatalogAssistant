@@ -205,4 +205,62 @@ final class SheetAuthorTest extends TestCase
 
         self::assertSame([1200, 3900], [$gateway->requests[0]->maxOutputTokens, $gateway->requests[1]->maxOutputTokens]);
     }
+
+    public function testTheBrandOpensATitleOnlyWhenTheSheetGivesItAndIsNeverInvented(): void
+    {
+        $gateway = new ScriptedGateway([ScriptedGateway::structured($this->answer([1]), '0.001')]);
+        $this->author($gateway)->author($this->sheets(1), $this->model(), 'fr_FR');
+        $system = $gateway->requests[0]->system;
+
+        self::assertStringContainsString('A title may start with the brand only when the document of the product gives that brand', $system);
+        self::assertStringContainsString('never invent, guess or add a brand', $system);
+    }
+
+    public function testTheNameOfAnAttributeOrOfACharacteristicIsKeptAndItsValueTranslatedFaithfully(): void
+    {
+        $gateway = new ScriptedGateway([ScriptedGateway::structured($this->answer([1]), '0.001')]);
+        $this->author($gateway)->author($this->sheets(1), $this->model(), 'en_US');
+        $system = $gateway->requests[0]->system;
+
+        self::assertStringContainsString('keep the name that its line of the document gives it', $system);
+        self::assertStringContainsString('never relabel it with another word', $system);
+        self::assertStringContainsString('translate its value faithfully, never into a word of another meaning', $system);
+    }
+
+    public function testTheSizesReachTheAiInTheirNaturalOrderAndTheOtherValuesInTheOrderOfTheFile(): void
+    {
+        $gateway = new ScriptedGateway([ScriptedGateway::structured($this->answer([1]), '0.001')]);
+        $source = new SheetSource([
+            10 => ['Désignation' => 'Blouson', 'Taille' => '2XL', 'Couleur' => 'Titane'],
+            11 => ['Désignation' => 'Blouson', 'Taille' => 'L', 'Couleur' => 'Noir'],
+            12 => ['Désignation' => 'Blouson', 'Taille' => 'S', 'Couleur' => 'Argent'],
+            13 => ['Désignation' => 'Blouson', 'Taille' => 'XL', 'Couleur' => 'Titane'],
+        ], []);
+
+        $this->author($gateway)->author([1 => $source], $this->model(), 'fr_FR');
+
+        $data = $gateway->requests[0]->untrustedContents[0]->content;
+        self::assertStringContainsString('Taille: S | L | XL | 2XL', $data, 'Taille is an attribute of the profile of the model');
+        self::assertStringContainsString('Couleur: Titane | Noir | Argent', $data, 'Couleur is not an attribute: the order of the file');
+    }
+
+    public function testTheLinesAreNamedAfterTheCharacteristicsAndAttributesOfTheCatalogue(): void
+    {
+        $gateway = new ScriptedGateway([ScriptedGateway::structured($this->answer([1]), '0.001')]);
+        $model = $this->model();
+        $columns = $model->profile['columns'];
+        $columns['Intérieur'] = ['field' => 'feature', 'name' => 'Doublure', 'locale' => 'fr_FR'];
+        $columns['Pointure ou taille'] = ['field' => 'attribute', 'name' => 'Taille'];
+        $model = $this->model(['profile' => ['columns' => $columns] + $model->profile]);
+        $source = new SheetSource([10 => ['Désignation' => 'Blouson', 'Intérieur' => 'Amovible', 'Pointure ou taille' => 'XL'], 11 => ['Désignation' => 'Blouson', 'Intérieur' => 'Amovible', 'Pointure ou taille' => 'S']], []);
+        $fingerprint = $source->fingerprint();
+
+        $this->author($gateway)->author([1 => $source], $model, 'fr_FR');
+
+        $data = $gateway->requests[0]->untrustedContents[0]->content;
+        self::assertStringContainsString('Doublure: Amovible', $data);
+        self::assertStringContainsString('Taille: S | XL', $data);
+        self::assertStringNotContainsString('Intérieur', $data);
+        self::assertSame($fingerprint, $source->fingerprint());
+    }
 }

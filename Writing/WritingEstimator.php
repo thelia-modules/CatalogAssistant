@@ -26,7 +26,8 @@ use CatalogAssistant\Supplier\WritingMode;
  * A model that never called the AI has nothing to measure: the cost is then estimated, without any call, from the
  * characters of the data of a sample of the waiting sheets (four characters a token) and the prices of the AI model
  * assigned to each usage, and marked as estimated. The answer is taken as long as the data: a fixed number of tokens
- * a sheet and a fixed envelope a call, stated below.
+ * a sheet and a fixed envelope a call, stated below. A translation also reads, as vocabulary, what the product already
+ * holds in the language (at most the length of a reference): that is counted from the texts held, whoever wrote them.
  */
 final readonly class WritingEstimator
 {
@@ -56,10 +57,12 @@ final readonly class WritingEstimator
 
         // A sheet already written only pays for the languages it lacks; a sheet to write pays for the writing and every ticked language
         $sheetsByLocale = array_fill_keys($extraLocales, \count($toWrite));
+        $idsByLocale = array_fill_keys($extraLocales, $toWrite);
 
-        foreach ($waiting['translate'] as $locales) {
+        foreach ($waiting['translate'] as $productId => $locales) {
             foreach ($locales as $locale) {
                 ++$sheetsByLocale[$locale];
+                $idsByLocale[$locale][] = $productId;
             }
         }
 
@@ -72,7 +75,7 @@ final readonly class WritingEstimator
         $cost = $this->cost($supplierModelId, $writingUnits, $translationUnits);
 
         if (null === $cost) {
-            $cost = $this->estimatedCost($model, $toWrite, $sheetsByLocale);
+            $cost = $this->estimatedCost($model, $toWrite, $sheetsByLocale, $idsByLocale);
 
             return new WritingEstimate($sheets, 1 + \count($extraLocales), $calls, $cost, null !== $cost);
         }
@@ -81,10 +84,11 @@ final readonly class WritingEstimator
     }
 
     /**
-     * @param list<int>          $toWrite
-     * @param array<string, int> $sheetsByLocale the sheets to translate into each ticked language
+     * @param list<int>                $toWrite
+     * @param array<string, int>       $sheetsByLocale the sheets to translate into each ticked language
+     * @param array<string, list<int>> $idsByLocale    the same sheets, by product id
      */
-    private function estimatedCost(SupplierModelDefinition $model, array $toWrite, array $sheetsByLocale): ?string
+    private function estimatedCost(SupplierModelDefinition $model, array $toWrite, array $sheetsByLocale, array $idsByLocale): ?string
     {
         $sheets = \count($toWrite);
         $writingPrice = WritingMode::Verbatim === $model->writing->mode ? null : $this->prices->of(WritingMode::Rewrite === $model->writing->mode ? SheetAuthor::class : SheetTranslator::class);
@@ -113,9 +117,10 @@ final readonly class WritingEstimator
         }
 
         if (null !== $translationPrice) {
-            foreach ($sheetsByLocale as $count) {
+            foreach ($sheetsByLocale as $locale => $count) {
                 $answerTokens = $count * self::ANSWER_TOKENS_PER_SHEET;
-                $input = $answerTokens + self::translationCalls($count) * self::ENVELOPE_TOKENS_PER_CALL;
+                $vocabularyTokens = (int) ceil($this->sheets->referenceLength($idsByLocale[$locale] ?? [], (string) $locale) / self::CHARACTERS_PER_TOKEN);
+                $input = $answerTokens + $vocabularyTokens + self::translationCalls($count) * self::ENVELOPE_TOKENS_PER_CALL;
                 $total = bcadd($total, $this->priced($translationPrice, $input, $answerTokens), 10);
             }
         }

@@ -139,4 +139,44 @@ final class SheetTranslatorTest extends TestCase
         self::assertSame([], $result->texts);
         self::assertSame([], $gateway->requests);
     }
+
+    public function testATextAlreadyHeldInTheTargetLanguageIsSentAsAVocabularyReferenceOnly(): void
+    {
+        $gateway = new ScriptedGateway([$this->answer([3 => ['title' => 'Blouson airbag', 'description' => '<p>Long</p>'], 5 => ['title' => 'Gant']])]);
+
+        $this->translator($gateway)->translate(
+            [3 => ['title' => 'Airbag jacket', 'description' => '<p>Long</p>'], 5 => ['title' => 'Glove']],
+            'en_US',
+            'fr_FR',
+            null,
+            [3 => ['title' => 'Blouson airbag Solro', 'chapo' => '<p></p>', 'description' => '<p>Un <strong>blouson</strong> chaud</p>']],
+        );
+
+        $request = $gateway->requests[0];
+        self::assertSame(['sheet 3', 'vocabulary sheet 3', 'sheet 5'], array_map(static fn ($content): ?string => $content->reference, $request->untrustedContents));
+        self::assertSame("title: Airbag jacket\ndescription: <p>Long</p>", $request->untrustedContents[0]->content, 'the sheet to translate is untouched');
+        self::assertSame("title: Blouson airbag Solro\ndescription: Un blouson chaud", $request->untrustedContents[1]->content, 'a text that holds nothing is not sent, the HTML is taken out');
+        self::assertStringContainsString('A document named "vocabulary sheet <number>"', $request->system);
+        self::assertStringContainsString('It is never a source of facts', $request->system);
+        self::assertStringContainsString('Return no entry for a vocabulary document', $request->system);
+        self::assertStringNotContainsString('Blouson', $request->system.$request->messages[0]->content);
+    }
+
+    public function testNoVocabularyDocumentIsSentWhenTheProductHoldsNothingInTheTargetLanguageOrHasNothingToTranslate(): void
+    {
+        $gateway = new ScriptedGateway([$this->answer([3 => ['title' => 'Helm']])]);
+
+        $this->translator($gateway)->translate([3 => ['title' => 'Casque'], 4 => []], 'fr_FR', 'de_DE', null, [3 => [], 4 => ['title' => 'Handschuh']]);
+
+        self::assertSame(['sheet 3'], array_map(static fn ($content): ?string => $content->reference, $gateway->requests[0]->untrustedContents));
+    }
+
+    public function testAVocabularyReferenceIsBounded(): void
+    {
+        $gateway = new ScriptedGateway([$this->answer([3 => ['title' => 'Helm']])]);
+
+        $this->translator($gateway)->translate([3 => ['title' => 'Casque']], 'fr_FR', 'de_DE', null, [3 => ['description' => str_repeat('mot ', 2000)]]);
+
+        self::assertLessThanOrEqual(mb_strlen('description: ') + 600, mb_strlen($gateway->requests[0]->untrustedContents[1]->content));
+    }
 }

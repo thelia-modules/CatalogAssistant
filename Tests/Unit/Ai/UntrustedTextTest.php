@@ -36,7 +36,9 @@ final class UntrustedTextTest extends TestCase
         yield 'upper case br' => ['One<BR>Two', "One\nTwo"];
         yield 'paragraphs stay apart' => ['<p>One</p><p>Two</p>', "One\nTwo"];
         yield 'entities decoded' => ['Fish &amp; chips &quot;large&quot; &eacute;t&eacute; &#39;x&#39;', 'Fish & chips "large" été \'x\''];
-        yield 'escaped tag stays text' => ['&lt;b&gt;bold&lt;/b&gt;', '<b>bold</b>'];
+        yield 'escaped tag is removed like a tag' => ['&lt;b&gt;bold&lt;/b&gt;', 'bold'];
+        yield 'escaped script is removed like a tag' => ['&lt;script&gt;alert(1)&lt;/script&gt;ok', 'alert(1)ok'];
+        yield 'a comparison stays text' => ['<p>5 &lt; 6 and 7 &gt; 3</p>', '5 < 6 and 7 > 3'];
         yield 'spaces normalised' => ["  Too \t  many&nbsp;&nbsp;spaces  \n\n\n\n  end ", "Too many spaces\n\nend"];
         yield 'script tag removed' => ['Before<script>alert(1)</script>After', 'Beforealert(1)After'];
     }

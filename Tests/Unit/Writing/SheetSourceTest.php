@@ -87,4 +87,74 @@ final class SheetSourceTest extends TestCase
         self::assertStringContainsString('T12', $line);
         self::assertStringNotContainsString('T13', $line);
     }
+
+    public function testTheValuesOfAnAttributeAreInTheNaturalOrderOfSizesNotInTheOrderOfTheRows(): void
+    {
+        $source = new SheetSource([
+            10 => ['Désignation' => 'Blouson', 'Taille' => '2XL', 'Couleur' => 'Noir'],
+            11 => ['Désignation' => 'Blouson', 'Taille' => 'L', 'Couleur' => 'Argent'],
+            12 => ['Désignation' => 'Blouson', 'Taille' => 'S', 'Couleur' => 'Noir'],
+            13 => ['Désignation' => 'Blouson', 'Taille' => 'XL', 'Couleur' => 'Argent'],
+            14 => ['Désignation' => 'Blouson', 'Taille' => 'Unique', 'Couleur' => 'Noir'],
+        ], []);
+
+        self::assertSame("Couleur: Noir | Argent\nDésignation: Blouson\nTaille: 2XL | L | S | XL | Unique", $source->content(1)->content, 'without the headers of the attributes, the order of the rows');
+        self::assertSame("Couleur: Noir | Argent\nDésignation: Blouson\nTaille: S | L | XL | 2XL | Unique", $source->content(1, ['Taille'])->content, 'sizes first in their order, the value that is no size after');
+    }
+
+    public function testTheValuesAreSortedBeforeTheNumberOfValuesIsBounded(): void
+    {
+        $rows = [];
+
+        foreach (['XXS', 'XS', 'S', 'M', 'L', 'XL', '2XL', '3XL', '4XL', '5XL', '40', '41', '42', 'Unique'] as $position => $size) {
+            $rows[100 - $position] = ['Taille' => $size];
+        }
+
+        $line = (new SheetSource($rows, []))->content(1, ['Taille'])->content;
+
+        self::assertSame('Taille: XXS | XS | S | M | L | XL | 2XL | 3XL | 4XL | 5XL | 40 | 41', $line);
+    }
+
+    public function testTheHeadersOfTheAttributesAreTheColumnsOfAProfileMappedToAnAttribute(): void
+    {
+        $profile = ['columns' => [
+            'REF' => ['field' => 'reference'],
+            'Pointure ou taille' => ['field' => 'attribute', 'name' => 'Taille', 'locale' => 'fr_FR'],
+            'Coloris' => ['field' => 'feature', 'name' => 'Couleur'],
+            'Couleur' => ['field' => 'attribute', 'name' => 'Couleur'],
+            '2024' => ['field' => 'attribute', 'name' => 'Année'],
+        ]];
+
+        self::assertSame(['Pointure ou taille', 'Couleur', '2024'], SheetSource::attributeHeadersOf($profile));
+        self::assertSame([], SheetSource::attributeHeadersOf([]));
+    }
+
+    public function testALineIsNamedAfterTheCatalogueWhileTheFingerprintStaysThatOfTheCellsOfTheFile(): void
+    {
+        $profile = ['columns' => [
+            'Intérieur' => ['field' => 'feature', 'name' => 'Doublure', 'locale' => 'fr_FR'],
+            'Pointure ou taille' => ['field' => 'attribute', 'name' => ' Taille '],
+            'Forme' => ['field' => 'feature'],
+            'Fabricant' => ['field' => 'brand'],
+            'Vide' => ['field' => 'feature', 'name' => ' '],
+        ]];
+        $source = new SheetSource([
+            10 => ['Intérieur' => 'Amovible', 'Pointure ou taille' => 'L', 'Forme' => 'Ample', 'Fabricant' => 'Acme'],
+            11 => ['Intérieur' => 'Amovible', 'Pointure ou taille' => 'S', 'Forme' => 'Ample', 'Fabricant' => 'Acme'],
+        ], ['title' => 'Blouson']);
+        $fingerprint = $source->fingerprint();
+        $json = $source->toJson();
+
+        self::assertSame(['Intérieur' => 'Doublure', 'Pointure ou taille' => 'Taille'], SheetSource::labelsOf($profile));
+
+        $content = $source->content(1, SheetSource::attributeHeadersOf($profile), SheetSource::labelsOf($profile))->content;
+
+        self::assertSame("Fabricant: Acme\nForme: Ample\nDoublure: Amovible\nTaille: S | L", $content);
+        self::assertStringNotContainsString('Intérieur', $content);
+        self::assertSame($fingerprint, $source->fingerprint(), 'the fingerprint is the one of the cells of the file');
+        self::assertSame($json, $source->toJson());
+        self::assertStringContainsString('Intérieur', $json);
+        self::assertSame($fingerprint, SheetSource::fromJson($json)->fingerprint());
+        self::assertSame([], SheetSource::labelsOf([]));
+    }
 }

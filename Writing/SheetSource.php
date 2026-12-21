@@ -55,10 +55,57 @@ final readonly class SheetSource
     }
 
     /**
-     * The data of the product for the AI, one line per header: the values of its rows, each one once.
-     * Null when the file gives nothing to write from.
+     * The headers of the columns a profile maps to an attribute (a size, a colour of the combinations).
+     *
+     * @param array<string, mixed> $profile the profile of a supplier model
+     *
+     * @return list<string>
      */
-    public function content(int $productId): ?UntrustedContent
+    public static function attributeHeadersOf(array $profile): array
+    {
+        $headers = [];
+
+        foreach (\is_array($profile['columns'] ?? null) ? $profile['columns'] : [] as $header => $target) {
+            if (\is_array($target) && 'attribute' === ($target['field'] ?? null)) {
+                $headers[] = (string) $header;
+            }
+        }
+
+        return $headers;
+    }
+
+    /**
+     * The name the catalogue gives to each column mapped to a characteristic or an attribute, by header of the file:
+     * the line of the data the AI reads is named after it, as the shop names it, not after the header of the file.
+     *
+     * @param array<string, mixed> $profile the profile of a supplier model
+     *
+     * @return array<string, string>
+     */
+    public static function labelsOf(array $profile): array
+    {
+        $labels = [];
+
+        foreach (\is_array($profile['columns'] ?? null) ? $profile['columns'] : [] as $header => $target) {
+            if (\is_array($target) && \in_array($target['field'] ?? null, ['feature', 'attribute'], true) && \is_string($target['name'] ?? null) && '' !== trim($target['name'])) {
+                $labels[(string) $header] = trim($target['name']);
+            }
+        }
+
+        return $labels;
+    }
+
+    /**
+     * The data of the product for the AI, one line per header: the values of its rows, each one once. The values of
+     * an attribute are in the natural order of sizes (see SizeOrder) rather than in the order of the rows. Only the
+     * display changes: a line may carry the name the catalogue gives it instead of the header of the file, and what
+     * is stored, and its fingerprint, stay the cells of the file.
+     * Null when the file gives nothing to write from.
+     *
+     * @param list<string>          $attributeHeaders the headers whose values are sorted as sizes
+     * @param array<string, string> $labels           the name to show for a header, when it is not the header itself
+     */
+    public function content(int $productId, array $attributeHeaders = [], array $labels = []): ?UntrustedContent
     {
         $values = [];
 
@@ -71,7 +118,9 @@ final readonly class SheetSource
         $lines = [];
 
         foreach ($values as $header => $distinct) {
-            $line = $header.': '.implode(' | ', \array_slice(array_map('strval', array_keys($distinct)), 0, self::MAXIMUM_VALUES_PER_CELL));
+            $given = array_map('strval', array_keys($distinct));
+            $ordered = \in_array((string) $header, $attributeHeaders, true) ? SizeOrder::sort($given) : $given;
+            $line = ($labels[$header] ?? $header).': '.implode(' | ', \array_slice($ordered, 0, self::MAXIMUM_VALUES_PER_CELL));
             $lines[] = mb_strimwidth($line, 0, self::MAXIMUM_LINE_LENGTH, '...', 'UTF-8');
         }
 

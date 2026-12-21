@@ -246,6 +246,7 @@ final readonly class WritingRunner
 
         foreach (array_chunk($needed, $this->translationBatchSize, true) as $group) {
             $sourceTexts = [];
+            $references = [];
 
             foreach ($group as $productId => $item) {
                 $current = $this->writer->current($productId, $default);
@@ -254,6 +255,7 @@ final readonly class WritingRunner
                     $this->runs->localeDone($run, $item, $locale);
                 } else {
                     $sourceTexts[$productId] = $current;
+                    $references[$productId] = $this->writer->importedTexts($productId, $locale);
                 }
             }
 
@@ -266,7 +268,7 @@ final readonly class WritingRunner
                 $model,
                 WritingCostRepository::TRANSLATION,
                 $sourceTexts,
-                fn (array $batch): AuthoredTexts => $this->translator->translate($batch, $default, $locale, $this->correlationOf($run)),
+                fn (array $batch): AuthoredTexts => $this->translator->translate($batch, $default, $locale, $this->correlationOf($run), $references),
             );
 
             foreach ($refused as $productId => $reason) {

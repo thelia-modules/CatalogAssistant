@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Writing;
 
+use CatalogAssistant\Ai\UntrustedText;
 use CatalogAssistant\Model\Map\WritingSheetTableMap;
 use CatalogAssistant\Model\WritingItemQuery;
 use CatalogAssistant\Model\WritingSheet;
@@ -260,6 +261,27 @@ final readonly class WritingSheetRepository
     }
 
     /**
+     * How many characters of vocabulary a translation into a language reads for these products at most: what they hold
+     * in the language for the title and the descriptions, each text at most as long as a reference is.
+     *
+     * @param list<int> $productIds
+     */
+    public function referenceLength(array $productIds, string $locale): int
+    {
+        $length = 0;
+
+        foreach (array_chunk($productIds, 500) as $chunk) {
+            foreach ($this->textsOf($chunk, $locale) as $texts) {
+                foreach ([SheetTexts::TITLE, SheetTexts::CHAPO, SheetTexts::DESCRIPTION] as $field) {
+                    $length += min(SheetTranslator::MAXIMUM_REFERENCE_LENGTH, mb_strlen(UntrustedText::plain($texts[$field] ?? ''), 'UTF-8'));
+                }
+            }
+        }
+
+        return $length;
+    }
+
+    /**
      * The texts of a sheet to ask for in a language: those it lacks (see emptyTexts), except the ones the last writing
      * or translation of the sheet refused or left empty while the text it started from is still the same.
      *
@@ -272,7 +294,8 @@ final readonly class WritingSheetRepository
 
     /**
      * The texts a sheet lacks in a language: the title when the language has none, and each text the default language
-     * holds that the language does not (the short and long descriptions and the texts for search engines).
+     * holds that the language does not (the short and long descriptions and the texts for search engines). A text
+     * that holds nothing once its HTML is gone (an empty paragraph the product form saves) is no text.
      *
      * @return list<string> fields
      */
@@ -325,7 +348,7 @@ final readonly class WritingSheetRepository
         $columns = [SheetTexts::TITLE => 'Title', SheetTexts::CHAPO => 'Chapo', SheetTexts::DESCRIPTION => 'Description', SheetTexts::META_TITLE => 'MetaTitle', SheetTexts::META_DESCRIPTION => 'MetaDescription'];
 
         foreach (ProductI18nQuery::create()->filterById($productIds, Criteria::IN)->filterByLocale($locale)->select(['Id', ...array_values($columns)])->find()->toArray() as $row) {
-            $held[(int) $row['Id']] = array_filter(array_map(static fn (string $column): string => (string) $row[$column], $columns), static fn (string $text): bool => '' !== $text);
+            $held[(int) $row['Id']] = array_filter(array_map(static fn (string $column): string => (string) $row[$column], $columns), static fn (string $text): bool => !HtmlText::isBlank($text));
         }
 
         return $held;

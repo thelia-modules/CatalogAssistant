@@ -52,6 +52,8 @@ final readonly class SheetAuthor
         Write every text in %s, all of it, even when the data of the file is in another language: translate the values of the data (colours, materials, genders, sizes in words) inside your sentences, and keep only brand names, model names and references as they are.
         Use only the facts given in the document of the product: never add a feature, a measurement, a material, a certification, a compatibility, a quantity or any number that the data does not give as such.
         A number inside a name or a designation (a model number, a size code, a reference) is a code, never a quantity: do not turn it into a count of pieces, pockets, items or any other amount.
+        A title may start with the brand only when the document of the product gives that brand (a line that names it, or the designation itself): never invent, guess or add a brand.
+        When a text states an attribute or a characteristic (a fit, a lining, a season), keep the name that its line of the document gives it, translated into the language of the text, and never relabel it with another word; translate its value faithfully, never into a word of another meaning (a fit "Ample" is "loose", never a size).
         The line "Weight (kg)", when the document holds one, is the weight in kilograms: when you state the weight, state exactly that value, with the unit kg.
         For each product, return:
         - title: plain text, the commercial name of the product;
@@ -85,9 +87,11 @@ final readonly class SheetAuthor
     {
         $documents = [];
         $required = [];
+        $attributeHeaders = SheetSource::attributeHeadersOf($model->profile);
+        $labels = SheetSource::labelsOf($model->profile);
 
         foreach ($sheets as $productId => $source) {
-            $content = $source->content($productId);
+            $content = $source->content($productId, $attributeHeaders, $labels);
 
             if (null === $content) {
                 continue;

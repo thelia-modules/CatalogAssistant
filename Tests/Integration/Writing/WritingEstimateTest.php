@@ -193,6 +193,24 @@ final class WritingEstimateTest extends IntegrationTestCase
         self::assertTrue($withGerman->estimated);
     }
 
+    public function testTheEstimateCountsTheVocabularyTheTranslationReads(): void
+    {
+        $model = $this->supplierModel();
+        $this->waitingSheets(10);
+        $this->assignRanges();
+        $launcher = $this->launcher(new RecordingBus());
+        $without = $launcher->estimate($model->id, ['de_DE'])->cost;
+
+        foreach (\CatalogAssistant\Model\WritingSheetQuery::create()->find() as $sheet) {
+            (new \Thelia\Model\ProductI18n())->setId($sheet->getProductId())->setLocale('de_DE')->setTitle(str_repeat('a', 200))->setChapo(str_repeat('b', 1000))->save();
+        }
+
+        // each sheet holds a title of 200 characters and a short description of 1000, read at most 600 characters
+        // long: 800 characters a sheet, 2000 tokens for ten, at 0.25 per million tokens
+        self::assertSame('0.069484', $without);
+        self::assertSame('0.069984', $launcher->estimate($model->id, ['de_DE'])->cost);
+    }
+
     public function testTheMeasureOfThePastCallsWinsOverTheEstimateAndIsNotMarkedAsOne(): void
     {
         $model = $this->supplierModel();

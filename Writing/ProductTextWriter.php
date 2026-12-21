@@ -46,7 +46,8 @@ final readonly class ProductTextWriter
     }
 
     /**
-     * The texts a sheet holds in a language, by field; a missing text is absent.
+     * The texts a sheet holds in a language, by field; a missing text is absent, and so is one that holds nothing once
+     * its HTML is gone (an empty paragraph), which the writer may fill.
      *
      * @return array<string, string>
      */
@@ -64,7 +65,26 @@ final readonly class ProductTextWriter
             SheetTexts::DESCRIPTION => (string) $stored->getDescription(),
             SheetTexts::META_TITLE => (string) $stored->getMetaTitle(),
             SheetTexts::META_DESCRIPTION => (string) $stored->getMetaDescription(),
-        ], static fn (string $text): bool => '' !== $text);
+        ], static fn (string $text): bool => !HtmlText::isBlank($text));
+    }
+
+    /**
+     * The texts a sheet holds in a language that an import of the file wrote and nobody wrote since (title, short and
+     * long descriptions), by field: the words of the merchant's own file, for a translation to keep its vocabulary.
+     *
+     * @return array<string, string>
+     */
+    public function importedTexts(int $productId, string $locale): array
+    {
+        $imported = [];
+
+        foreach ($this->current($productId, $locale) as $field => $text) {
+            if (\in_array($field, [SheetTexts::TITLE, SheetTexts::CHAPO, SheetTexts::DESCRIPTION], true) && FingerprintOrigin::Import === $this->fingerprints->originOf($productId, null, $field, null, $locale) && $this->untouched($productId, $locale, $field, $text)) {
+                $imported[$field] = $text;
+            }
+        }
+
+        return $imported;
     }
 
     /**

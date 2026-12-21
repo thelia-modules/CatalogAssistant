@@ -38,14 +38,15 @@ final readonly class UntrustedText
     }
 
     /**
-     * Tags removed, line breaks kept, entities decoded, spaces normalised.
+     * Entities decoded, then every tag removed (an escaped tag is a tag too, none survives), line breaks kept, spaces
+     * normalised.
      */
     public static function plain(string $html): string
     {
         $text = mb_scrub($html, 'UTF-8');
         $text = (string) preg_replace('#<\s*/?\s*br\s*/?\s*>#i', "\n", $text);
         $text = (string) preg_replace('#</\s*(?:p|div|li|tr|h[1-6])\s*>#i', "\n", $text);
-        $text = html_entity_decode(strip_tags($text), \ENT_QUOTES | \ENT_HTML5, 'UTF-8');
+        $text = strip_tags(html_entity_decode($text, \ENT_QUOTES | \ENT_HTML5, 'UTF-8'));
         $text = (string) preg_replace('/(*UCP)[^\S\n]+/u', ' ', $text);
         $text = (string) preg_replace('/ ?\n ?/', "\n", $text);
         $text = (string) preg_replace('/\n{3,}/', "\n\n", $text);

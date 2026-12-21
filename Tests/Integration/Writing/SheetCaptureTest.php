@@ -112,7 +112,7 @@ final class SheetCaptureTest extends IntegrationTestCase
         $source = SheetSource::fromJson($this->sheetOf($a)->getSource());
 
         self::assertCount(2, $source->rows);
-        self::assertStringContainsString('Taille: M | L', $source->content($a)->content);
+        self::assertStringContainsString('Taille: M | L', $source->content($a, SheetSource::attributeHeadersOf($model->profile), SheetSource::labelsOf($model->profile))->content);
         self::assertSame(1, WritingSheetQuery::create()->filterByProductId($a)->count());
 
         $repository->markWritten($a, $this->sheetOf($a)->getSourceFingerprint());
