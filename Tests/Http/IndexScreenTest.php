@@ -14,9 +14,11 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Tests\Http;
 
+use CatalogAssistant\Ai\MonthlyCeiling;
 use CatalogAssistant\CatalogAssistant;
 use CatalogAssistant\Deposit\DepositRetention;
 use CatalogAssistant\Sheet\SheetStatus;
+use CatalogAssistant\Tests\Ai\SpendingGateway;
 use CatalogAssistant\Tests\Integration\Sheet\Review\ReviewFixtures;
 use Symfony\Component\DomCrawler\Crawler;
 use Thelia\Core\Security\AccessManager;
@@ -297,6 +299,67 @@ final class IndexScreenTest extends WebIntegrationTestCase
         $this->post('/admin/catalog-assistant/settings/retention', ['days' => '0']);
         $page = $this->get('/admin/catalog-assistant');
         self::assertSame('0', $page->filter('input[name="days"]')->attr('value'), 'zero is shown as zero, not as the default');
+    }
+
+    public function testThePageShowsWhatWasSpentThisMonthInFrontOfTheCeiling(): void
+    {
+        SpendingGateway::spend('0.42');
+        $this->loginAs($this->moduleAdmin([AccessManager::VIEW, AccessManager::UPDATE]));
+        $page = $this->get('/admin/catalog-assistant');
+
+        $form = $page->filter('form[data-testid="catalog-assistant-ceiling-form"]');
+        self::assertStringEndsWith('/admin/catalog-assistant/settings/ceiling', (string) $form->attr('action'));
+        self::assertCount(1, $form->filter('input[name="_token"]'));
+        self::assertSame('2', $form->filter('input[name="amount"]')->attr('value'));
+        self::assertSame('Spent on AI this month: $0.42 of $2.00', trim($page->filter('[data-testid="catalog-assistant-ceiling-spent"]')->text()));
+
+        $this->loginAs($this->moduleAdmin([AccessManager::VIEW]));
+        $page = $this->get('/admin/catalog-assistant');
+
+        self::assertCount(0, $page->filter('[data-testid="catalog-assistant-ceiling-form"]'));
+        self::assertStringContainsString('$0.42 of $2.00', $page->filter('[data-testid="catalog-assistant-ceiling-spent"]')->text());
+    }
+
+    public function testTheCeilingNeedsTheUpdateAccessAndAValidToken(): void
+    {
+        CatalogAssistant::setConfigValue('ai_monthly_ceiling', '4');
+        $url = '/admin/catalog-assistant/settings/ceiling';
+
+        $this->loginAs($this->moduleAdmin([AccessManager::VIEW, AccessManager::CREATE]));
+        $this->post($url, ['amount' => '30']);
+        self::assertResponseStatusCodeSame(403);
+
+        $this->loginAs($this->moduleAdmin([AccessManager::VIEW, AccessManager::UPDATE]));
+        $this->post($url, ['amount' => '30', '_token' => 'forged']);
+        self::assertResponseRedirects('/admin/catalog-assistant');
+        $this->post($url, ['amount' => '30'], false);
+
+        self::assertSame('4', CatalogAssistant::getConfigValue('ai_monthly_ceiling'));
+    }
+
+    public function testTheCeilingTakesDecimalsEmptyAndZeroAndRefusesTheRest(): void
+    {
+        $this->loginAs($this->moduleAdmin([AccessManager::VIEW, AccessManager::UPDATE]));
+        $url = '/admin/catalog-assistant/settings/ceiling';
+
+        foreach (['2,50' => '2.5', '3.25' => '3.25', '' => '0', '0' => '0'] as $typed => $stored) {
+            $this->post($url, ['amount' => (string) $typed]);
+            self::assertResponseRedirects('/admin/catalog-assistant');
+            self::assertStringStartsWith('success: ', $this->flashes()[0]);
+            self::assertSame($stored, (new MonthlyCeiling())->amount(), (string) $typed);
+        }
+
+        $page = $this->get('/admin/catalog-assistant');
+        self::assertSame('0', $page->filter('input[name="amount"]')->attr('value'));
+        self::assertStringContainsString('(no ceiling)', $page->filter('[data-testid="catalog-assistant-ceiling-spent"]')->text());
+
+        CatalogAssistant::setConfigValue('ai_monthly_ceiling', '4');
+
+        foreach (['-1', 'abc'] as $typed) {
+            $this->post($url, ['amount' => $typed]);
+            self::assertSame(['error: Give an amount of zero or more, for example 2 or 2.50'], $this->flashes(), $typed);
+            self::assertSame('4', CatalogAssistant::getConfigValue('ai_monthly_ceiling'), $typed);
+        }
     }
 
     private function moduleAdmin(array $accesses, bool $withTools = false): Admin

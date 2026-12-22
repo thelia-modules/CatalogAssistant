@@ -45,6 +45,7 @@ final readonly class StructuredCaller
         private AiGatewayInterface $gateway,
         private CallObserver $observer = new CallObserver(),
         private LoggerInterface $logger = new NullLogger(),
+        private ?MonthlyCeiling $ceiling = null,
     ) {
     }
 
@@ -62,6 +63,11 @@ final readonly class StructuredCaller
         try {
             for ($attempt = 1; $attempt <= 2; ++$attempt) {
                 $this->observer->beforeAttempt();
+
+                if (true === $this->ceiling?->isReached()) {
+                    throw AiCallFailed::monthlyCeilingReached();
+                }
+
                 $response = $this->complete($this->requestFor($call, $messages));
                 $cost = bcadd($cost, $response->cost, 6);
                 $logIds[] = $response->logId;

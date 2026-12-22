@@ -17,6 +17,7 @@ namespace CatalogAssistant\Controller\Admin;
 use CatalogAssistant\Admin\Presenter\ModelScreenGuard;
 use CatalogAssistant\Admin\ScreenAccess;
 use CatalogAssistant\Admin\ScreenRenderer;
+use CatalogAssistant\Ai\MonthlyCeiling;
 use CatalogAssistant\CatalogAssistant;
 use CatalogAssistant\Deposit\DepositRetention;
 use CatalogAssistant\Supplier\ModelInUse;
@@ -40,6 +41,7 @@ final readonly class IndexController
         private SupplierModelOverview $overview,
         private SupplierModelRepository $models,
         private DepositRetention $retention,
+        private MonthlyCeiling $ceiling,
         private UrlGeneratorInterface $urls,
     ) {
     }
@@ -58,6 +60,8 @@ final readonly class IndexController
             'can_publish' => $this->access->canPublish(),
             'retention_days' => $this->retention->days(),
             'maximum_retention_days' => self::MAXIMUM_RETENTION_DAYS,
+            'monthly_ceiling' => $this->ceiling->amount(),
+            'spent_this_month' => $this->ceiling->spentThisMonth(),
         ]);
     }
 
@@ -85,6 +89,39 @@ final readonly class IndexController
         CatalogAssistant::setConfigValue(DepositRetention::SETTING, (string) (int) $value);
         $this->access->log(AccessManager::UPDATE, \sprintf('Set the retention of the deposited files to %d days', (int) $value));
         $this->guard->flash($request, 'success', 'The deposited files are kept %days% days (0 keeps them until somebody removes them)', ['%days%' => (int) $value]);
+
+        return $this->back();
+    }
+
+    #[Route('/admin/catalog-assistant/settings/ceiling', name: 'catalogassistant.settings.ceiling', methods: ['POST'])]
+    public function ceiling(Request $request): Response
+    {
+        if ($denied = $this->access->check(AccessManager::UPDATE)) {
+            return $denied;
+        }
+
+        if (!$this->guard->tokenIsValid($request)) {
+            $this->guard->flash($request, 'error', 'The security token is not valid: reload the page and try again');
+
+            return $this->back();
+        }
+
+        $amount = MonthlyCeiling::amountOf((string) $request->request->get('amount', ''));
+
+        if (null === $amount) {
+            $this->guard->flash($request, 'error', 'Give an amount of zero or more, for example 2 or 2.50');
+
+            return $this->back();
+        }
+
+        CatalogAssistant::setConfigValue(MonthlyCeiling::SETTING, $amount);
+        $this->access->log(AccessManager::UPDATE, \sprintf('Set the monthly AI spending ceiling to %s', $amount));
+
+        if ('0' === $amount) {
+            $this->guard->flash($request, 'success', 'The assistant has no monthly AI spending ceiling of its own');
+        } else {
+            $this->guard->flash($request, 'success', 'The assistant spends at most %amount% on AI each month', ['%amount%' => '$'.$amount]);
+        }
 
         return $this->back();
     }

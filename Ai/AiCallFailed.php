@@ -47,6 +47,11 @@ final class AiCallFailed extends \RuntimeException
         return new self(AiFailureReason::BudgetExceeded, true, 'The AI budget of the shop is spent for now. Resume once the budget is raised in the AI settings of Thelia, or next month.', $previous);
     }
 
+    public static function monthlyCeilingReached(): self
+    {
+        return new self(AiFailureReason::MonthlyCeilingReached, true, 'The monthly AI spending ceiling of the catalog assistant is reached. Raise it in the settings of the module, on the home page of the assistant, then resume, or wait for next month.');
+    }
+
     public static function inactiveUsage(?\Throwable $previous = null): self
     {
         return new self(AiFailureReason::InactiveUsage, false, 'This AI feature is turned off, or no AI connection and model is set up for it. Turn it on and check the connection in the AI settings of Thelia.', $previous);

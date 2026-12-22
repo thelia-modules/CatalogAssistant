@@ -35,5 +35,27 @@
                 </div>
             </div>
         {% endif %}
+        {% if monthly_ceiling is defined %}
+            <div class="card mt-4" data-testid="catalog-assistant-ceiling">
+                <div class="card-body">
+                    {% if can_update %}
+                        <form method="post" action="{{ path('catalogassistant.settings.ceiling') }}" class="d-flex flex-wrap align-items-center gap-2" data-testid="catalog-assistant-ceiling-form">
+                            <input type="hidden" name="_token" value="{{ assignToken() }}">
+                            <label for="catalog-assistant-ceiling-amount">{{ 'Monthly AI spending ceiling, in US dollars'|trans({}, domain) }}</label>
+                            <input class="form-control form-control-sm w-auto" style="max-width: 8rem" type="text" inputmode="decimal" id="catalog-assistant-ceiling-amount" name="amount" value="{{ monthly_ceiling }}" aria-describedby="catalog-assistant-ceiling-help" data-testid="catalog-assistant-ceiling-amount">
+                            <button type="submit" class="btn btn-sm btn-outline-primary" data-testid="catalog-assistant-ceiling-save">{{ 'Save'|trans({}, domain) }}</button>
+                        </form>
+                    {% endif %}
+                    <p class="mt-2 mb-0" data-testid="catalog-assistant-ceiling-spent">
+                        {% if monthly_ceiling == '0' %}
+                            {{ 'Spent on AI this month: %spent% (no ceiling)'|trans({'%spent%': spent_this_month|catalog_assistant_cost}, domain) }}
+                        {% else %}
+                            {{ 'Spent on AI this month: %spent% of %ceiling%'|trans({'%spent%': spent_this_month|catalog_assistant_cost, '%ceiling%': monthly_ceiling|catalog_assistant_cost}, domain) }}
+                        {% endif %}
+                    </p>
+                    <p class="form-text mb-0" id="catalog-assistant-ceiling-help" data-testid="catalog-assistant-ceiling-help">{{ 'All the AI uses of the assistant together, per calendar month. Empty or 0: no ceiling of its own. The cost of a call is known once it is over, so the last call may go past the ceiling by its own cost.'|trans({}, domain) }}</p>
+                </div>
+            </div>
+        {% endif %}
     </div>
 {% endblock %}

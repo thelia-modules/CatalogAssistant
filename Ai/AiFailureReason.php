@@ -24,5 +24,6 @@ enum AiFailureReason: string
     case GuardrailBlocked = 'guardrail_blocked';
     case JurisdictionRefused = 'jurisdiction_refused';
     case InvalidOutput = 'invalid_output';
+    case MonthlyCeilingReached = 'monthly_ceiling_reached';
     case Other = 'other';
 }
