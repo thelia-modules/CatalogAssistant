@@ -57,6 +57,20 @@ final class DepositScreensTest extends DepositScreenTestCase
         self::assertCount(1, $page->filter('input[type="file"][multiple][name="files[]"]'));
     }
 
+    public function testNoKnownSupplierIsChosenInPlaceOfTheMerchant(): void
+    {
+        $this->loginAs($this->factory->admin());
+        $choice = '[data-testid="catalog-assistant-deposit-supplier"]';
+        self::assertSame(['new'], $this->get('/admin/catalog-assistant/deposit')->filter($choice.' option')->extract(['value']), 'without a known supplier, the new one is the only choice');
+
+        $model = $this->savedModel();
+
+        $page = $this->get('/admin/catalog-assistant/deposit');
+        self::assertCount(1, $page->filter($choice.'[required]'));
+        self::assertSame(['', (string) $model->id, 'new'], $page->filter($choice.' option')->extract(['value']));
+        self::assertSame('', $page->filter('form[data-testid="catalog-assistant-deposit-form"]')->form()->get('supplier')->getValue());
+    }
+
     public function testTwoFilesAreDepositedAndTheirNamesAreShownEscaped(): void
     {
         $this->loginAs($this->factory->admin());

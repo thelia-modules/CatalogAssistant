@@ -20,7 +20,10 @@
                     </div>
                     <div class="mb-3">
                         <label class="form-label" for="catalog-assistant-deposit-supplier">{{ 'Supplier'|trans({}, domain) }}</label>
-                        <select class="form-select" id="catalog-assistant-deposit-supplier" name="supplier" data-testid="catalog-assistant-deposit-supplier">
+                        <select class="form-select" id="catalog-assistant-deposit-supplier" name="supplier" required data-testid="catalog-assistant-deposit-supplier">
+                            {% if models is not empty %}
+                                <option value="" selected>{{ 'Choose a supplier'|trans({}, domain) }}</option>
+                            {% endif %}
                             {% for model in models %}
                                 <option value="{{ model.id }}">{{ model.name }}</option>
                             {% endfor %}

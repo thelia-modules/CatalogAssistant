@@ -6,6 +6,7 @@ Run `php Thelia module:refresh` after the update: it applies `Config/update/1.0.
 
 ### Fixed
 
+- The form of a new deposit no longer selects the first known supplier: a file sent with only the name of a new supplier went to that other supplier.
 - A sheet written after a writing that failed no longer shows the reason of the failure, nor stays to review for it.
 - Activating the module creates its tables when it has none. Before, a shop that added the module after its installation got an error page until `module:schema:apply` was run.
 - An import no longer overwrites a text, a brand, a category, a feature or a template already filled in the shop that the module never wrote: the value of the shop is kept, with a warning on the line of the report. On an existing catalog, the first import of a supplier keeps the titles and categories that differ from the file. An empty field is filled as before.
