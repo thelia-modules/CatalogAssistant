@@ -26,7 +26,7 @@ Les écrans s'appuient sur les services PHP décrits plus bas, qui restent utili
 
 - Thelia 3.3.0 ou plus.
 - CsvImporter 2.1.0 ou plus, actif ; 2.1.1 pour un fournisseur de plusieurs milliers de références, dont le profil dépasse 64 Ko.
-- Un module déposé après l'installation de la boutique n'a pas ses tables après `module:activate` : lancer `php bin/console module:schema:apply CatalogAssistant`, puis vider le cache.
+- L'activation crée les tables quand le module n'en a aucune. Une base qui n'en a qu'une partie n'est pas complétée : le script d'installation supprime les tables avant de les recréer.
 - Après une mise à jour du module : `php Thelia module:refresh` joue les scripts de `Config/update/`, qui peuvent être rejoués sans risque. Thelia ne régénère pas les classes Propel d'un module déjà actif : quand la version ajoute une table (c'est le cas de la 1.0.1), déplacer `var/propel/<env>` puis lancer `php bin/console cache:clear`, sinon la page d'un dépôt répond en erreur (`ImportRunTableMap` introuvable). Redémarrer ensuite les workers (`php bin/console messenger:stop-workers`), qui gardent l'ancien code en mémoire.
 - Pour les fonctions d'IA (analyse, rédaction, traduction, caractéristiques) : la couche IA de Thelia activée, une connexion à un fournisseur, et un modèle affecté à chaque gamme utilisée. La fusion, l'import et les corrections manuelles n'en ont pas besoin.
 - Pour l'analyse d'un dépôt, la simulation, l'import, la préparation du référentiel de caractéristiques et la rédaction : un worker qui consomme la file `async_heavy` de Messenger, comme pour un import (`php bin/console messenger:consume async_heavy`). Sans lui, ces tâches restent en attente ; l'écran le dit après une minute.

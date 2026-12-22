@@ -6,6 +6,7 @@ Run `php Thelia module:refresh` after the update: it applies `Config/update/1.0.
 
 ### Fixed
 
+- Activating the module creates its tables when it has none. Before, a shop that added the module after its installation got an error page until `module:schema:apply` was run.
 - An import no longer overwrites a text, a brand, a category, a feature or a template already filled in the shop that the module never wrote: the value of the shop is kept, with a warning on the line of the report. On an existing catalog, the first import of a supplier keeps the titles and categories that differ from the file. An empty field is filled as before.
 - A deposit of more than 8 files of an unknown supplier can be analysed: the files of the same nature are described to the AI by one sample per group, 8 groups at most. When the files cannot be brought down to 8 groups, the deposit is refused with a clear message.
 - The files of a deposit are merged by the queue worker, no longer by the web request: the deposit page follows the preparation of a simulation or of an import and says why it failed. Without a queue, the merge still runs in the request.
