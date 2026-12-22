@@ -26,7 +26,7 @@ import {
  *  3. simulation (preview of the catalog import), real import refused without the box and accepted with it
  *  4. review of 120 sheets: tabs, pages, texts, reasons, bulk validation, corrections, change of template, going online
  *  5. an administrator without the publication right reads the sheets and can change nothing
- *  6. the series of questions of an analysis (rows posted in the base): columns, examples, certainty, one answer
+ *  6. the series of questions of an analysis (rows posted in the base): one at a time, certainty, columns and examples, one answer
  *  7. the writing estimate and the feature reference, read without launching anything
  *
  * Data: models, products, categories, brands, features, attributes, templates and one administrator, all prefixed
@@ -120,7 +120,8 @@ test.describe('Catalog assistant: screens', () => {
     await Promise.all([page.waitForURL(/\/admin\/catalog-assistant$/), entry.click()]);
 
     await expect(page.getByTestId('catalog-assistant-models-table')).toBeVisible();
-    const rows = page.getByTestId('catalog-assistant-models-row');
+    // The shop may hold models of its own.
+    const rows = page.getByTestId('catalog-assistant-models-row').filter({ hasText: PREFIX });
     await expect(rows).toHaveCount(2);
 
     const review = rows.filter({ hasText: `${PREFIX}review` });
@@ -162,7 +163,7 @@ test.describe('Catalog assistant: screens', () => {
     await expect(page.getByTestId('catalog-assistant-deposit-analysis-status')).toHaveAttribute('data-status', 'done', { timeout: 90_000 });
     await expect(page.getByTestId('catalog-assistant-deposit-model-ready')).toBeVisible();
     await expect(page.getByTestId('catalog-assistant-deposit-requests-value')).toHaveText('0');
-    await expect(page.getByTestId('catalog-assistant-deposit-cost-value')).toHaveText('0');
+    await expect(page.getByTestId('catalog-assistant-deposit-cost-value')).toHaveText(/^\D*0([.,]0+)?\D*$/);
     await expect(page.getByTestId('catalog-assistant-deposit-series-link')).toHaveCount(0);
     expect(await scalar(`SELECT CONCAT(status, ':', JSON_VALUE(outcome, '$.requests')) FROM catalog_assistant_analysis_run ORDER BY id DESC LIMIT 1`)).toBe('done:0');
     expect(await count('SELECT COUNT(*) FROM ai_usage_log')).toBe(aiUsageBefore);
@@ -395,13 +396,13 @@ test.describe('Catalog assistant: screens', () => {
 
       // The module right still reads the other screens: the list and the writing estimate.
       await reader.goto('/admin/catalog-assistant');
-      await expect(reader.getByTestId('catalog-assistant-models-row')).toHaveCount(2);
+      await expect(reader.getByTestId('catalog-assistant-models-row').filter({ hasText: PREFIX })).toHaveCount(2);
     } finally {
       await readerContext.close();
     }
   });
 
-  test('6. the questions of an analysis are read in a table of columns, fields and examples, with the certainty of each', async () => {
+  test('6. the questions of an analysis are asked one at a time with their certainty, above the table of the columns', async () => {
     const depositUrl = await depositTheTwoFiles(page);
     const series = await seedSeries(acmeId, Number(depositUrl.split('/').pop()));
 
@@ -409,24 +410,24 @@ test.describe('Catalog assistant: screens', () => {
     await expect(page.getByTestId('catalog-assistant-series-status')).toHaveAttribute('data-status', 'open');
     const columns = page.getByTestId('catalog-assistant-series-column');
     expect(await columns.count()).toBeGreaterThanOrEqual(10);
+    // The table of the columns is folded under the thread of the questions.
+    await page.getByTestId('catalog-assistant-series-columns').locator('> summary').click();
     const description = columns.filter({ has: page.getByTestId('catalog-assistant-series-column-header').getByText('Descriptif', { exact: true }) });
     await expect(description.getByTestId('catalog-assistant-series-column-proposed')).toBeVisible();
     await expect(description.getByTestId('catalog-assistant-series-column-examples')).toContainText('Jet helmet in ABS');
     const questions = page.getByTestId('catalog-assistant-series-question');
     await expect(questions).toHaveCount(3);
-    await expect(questions.nth(1).getByTestId('catalog-assistant-series-certainty')).toContainText('92');
-    await expect(questions.nth(2).getByTestId('catalog-assistant-series-certainty')).toContainText('55');
-    await expect(questions.nth(2).getByTestId('catalog-assistant-series-certainty')).toHaveClass(/text-bg-warning/);
-    await expect(questions.nth(1).getByTestId('catalog-assistant-series-certainty')).toHaveClass(/text-bg-success/);
+    // The thread asks one question at a time: only the current one carries its certainty.
+    const current = page.locator('[data-testid="catalog-assistant-series-question"][data-state="current"]');
+    await expect(current.getByTestId('catalog-assistant-series-certainty')).toContainText('97');
     await expect(page.getByTestId('catalog-assistant-series-deposit-link')).toHaveAttribute('href', new RegExp(`/deposit/${depositUrl.split('/').pop()}$`));
     await capture(page, '2c-serie-questions');
 
     // One answer is written in the model, the other questions stay open.
-    const column = page.locator('[data-testid="catalog-assistant-series-question"][data-kind="column"]');
-    await column.getByTestId('catalog-assistant-series-answer').click();
-    await expect(page.getByTestId('bo-flash-success')).toBeVisible();
-    await expect(page.getByTestId('catalog-assistant-series-answered-question')).toHaveCount(1);
-    await expect(page.getByTestId('catalog-assistant-series-question')).toHaveCount(2);
+    await current.locator('[data-testid="catalog-assistant-series-choice"][data-proposed="1"]').click();
+    await expect(page.getByTestId('catalog-assistant-series-given')).toHaveCount(1);
+    await expect(questions).toHaveCount(2);
+    await expect(current.getByTestId('catalog-assistant-series-certainty')).toContainText('92');
   });
 
   test('7. the writing estimate states what a run would cost before it is launched, nothing is launched', async () => {
