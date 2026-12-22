@@ -1,4 +1,17 @@
 {% set domain = 'catalogassistant.bo.default-twig' %}
+{% if unmatched_count %}
+    <div class="alert alert-warning" data-testid="catalog-assistant-deposit-unmatched-files">
+        <p class="mb-2">{{ '%count% file(s) of the deposit match no file of the supplier model and are not imported:'|trans({'%count%': unmatched_count}, domain) }}</p>
+        <ul class="mb-0">
+            {% for name in unmatched_files %}
+                <li class="text-break" data-testid="catalog-assistant-deposit-unmatched-file">{{ name }}</li>
+            {% endfor %}
+        </ul>
+        {% if unmatched_count > unmatched_files|length %}
+            <p class="mb-0 mt-2">{{ 'And %count% more.'|trans({'%count%': unmatched_count - unmatched_files|length}, domain) }}</p>
+        {% endif %}
+    </div>
+{% endif %}
 {% if merge_collisions %}
     <div class="alert alert-warning" data-testid="catalog-assistant-deposit-collisions">
         <p class="mb-2">{{ 'Several files give the same column. The merge keeps one of them for each column, so check these before importing:'|trans({}, domain) }}</p>

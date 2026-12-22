@@ -45,6 +45,25 @@ final class MergeReport
     /** @var list<LabelLine> */
     private array $labelLines = [];
 
+    /** @var list<string> */
+    private array $unmatchedFiles = [];
+
+    /**
+     * A file of the deposit that no file of the model reads: it is not part of the merge.
+     */
+    public function addUnmatchedFile(string $name): void
+    {
+        $this->unmatchedFiles[] = $name;
+    }
+
+    /**
+     * @return list<string> in the order of the deposit
+     */
+    public function unmatchedFiles(): array
+    {
+        return $this->unmatchedFiles;
+    }
+
     public function addColumn(string $column): void
     {
         if (!\in_array($column, $this->columns, true)) {

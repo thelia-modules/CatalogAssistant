@@ -17,35 +17,23 @@ namespace CatalogAssistant\Tests\Integration\Deposit;
 use CatalogAssistant\Analysis\Run\AnalysisRefused;
 use CatalogAssistant\Analysis\Run\AnalysisRunRepository;
 use CatalogAssistant\Deposit\Deposit;
-use CatalogAssistant\Deposit\DepositImport;
+use CatalogAssistant\Deposit\DepositPurger;
 use CatalogAssistant\Deposit\DepositRefused;
 use CatalogAssistant\Deposit\DepositRepository;
+use CatalogAssistant\Deposit\DepositRetention;
 use CatalogAssistant\FeatureReference\Run\FeatureRunRefused;
 use CatalogAssistant\FeatureReference\Run\FeatureRunRepository;
-use CatalogAssistant\Import\ImportLauncher;
-use CatalogAssistant\Merge\DepositMerger;
 use CatalogAssistant\Merge\ReaderFactoryWorkSourceOpener;
-use CatalogAssistant\Merge\WorkFileBuilder;
-use CatalogAssistant\Merge\WorkFileStore;
 use CatalogAssistant\Merge\WorkSource;
 use CatalogAssistant\Merge\WorkSourceOpener;
-use CatalogAssistant\Merge\WorkTable;
 use CatalogAssistant\Model\FeatureRunQuery;
 use CatalogAssistant\Model\Map\WorkRowTableMap;
 use CatalogAssistant\Model\SupplierModelQuery;
-use CatalogAssistant\Profile\ProfileGenerator;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
 use CatalogAssistant\Supplier\SupplierModelRepository;
-use CatalogAssistant\Tests\Integration\RecordingJobStarter;
+use CatalogAssistant\Tests\Integration\Writing\RecordingBus;
 use CatalogAssistant\Tests\Unit\Supplier\SupplierModelDefinitionTest;
-use CsvImporter\Admin\ImageArchiveExtractor;
-use CsvImporter\Admin\UploadStore;
-use CsvImporter\Job\ImportJobRepository;
-use CsvImporter\Mapping\MappingValidator;
-use CsvImporter\Parsing\NumberParser;
-use CsvImporter\Profile\ProfileRepository;
 use CsvImporter\Reader\ReaderFactory;
-use CsvImporter\Rule\RuleSetFactory;
 use Propel\Runtime\Propel;
 
 /**
@@ -55,6 +43,8 @@ use Propel\Runtime\Propel;
  */
 final class DepositLockTest extends DepositTestCase
 {
+    use PreparesImports;
+
     private const NAME = 'Lock zz';
     private const FEATURES = "Référence;Caractéristique;Valeur\nCA-100-S;Couleur;NR\n";
     private const TARIFF = "Référence;Désignation;Famille;Marque;Prix achat HT;Stock;Poids (g);EAN;Taille;Descriptif\nCA-100-S;CASQUE JET ABS;CASQUES JET;Acme;40,00;5;1250;;S;Jet helmet\n";
@@ -128,27 +118,6 @@ final class DepositLockTest extends DepositTestCase
         }
     }
 
-    private function importer(WorkSourceOpener $opener): DepositImport
-    {
-        $table = new WorkTable();
-        $models = new SupplierModelRepository();
-
-        return new DepositImport(
-            new DepositRepository(),
-            $models,
-            new WorkFileBuilder(new DepositMerger($table, $opener), $table, new WorkFileStore($this->directory())),
-            new ImportLauncher(
-                new ProfileGenerator(new MappingValidator(), new RuleSetFactory(new NumberParser())),
-                new ProfileRepository(),
-                new ImportJobRepository(),
-                new RecordingJobStarter(),
-                $models,
-                new UploadStore($this->projectDirectory(), new ImageArchiveExtractor()),
-            ),
-            new ImportJobRepository(),
-        );
-    }
-
     private function setMark(int $id, string $modifier): void
     {
         Propel::getConnection()->prepare('UPDATE `catalog_assistant_deposit` SET `files_held_at` = ? WHERE `id` = ?')->execute([(new \DateTimeImmutable())->modify($modifier)->format('Y-m-d H:i:s'), $id]);
@@ -189,7 +158,9 @@ final class DepositLockTest extends DepositTestCase
         };
 
         try {
-            $this->importer($probe)->simulate($deposit->id, 3);
+            $bus = new RecordingBus();
+            $this->launcher($bus)->simulate($deposit->id, 3);
+            $this->runner(null, $probe)->run($bus->messages[0]->runId);
             self::fail('The probe stops the merge');
         } catch (\RuntimeException $stop) {
             self::assertSame('stop after the probe', $stop->getMessage());
@@ -251,6 +222,30 @@ final class DepositLockTest extends DepositTestCase
         self::assertLessThan(1.0, microtime(true) - $started, 'refused, not waited for');
     }
 
+    /**
+     * Whether something works on the deposit is told under its lock: what holds it may be creating that work.
+     */
+    public function testThePurgeRemovesNoFileOfADepositSomeoneElseHolds(): void
+    {
+        $deposit = $this->deposited();
+        $this->holdTheDeposit($deposit->id);
+        Propel::getConnection()->exec('SET SESSION innodb_lock_wait_timeout = 1');
+        $purger = new DepositPurger(new DepositRepository(), $this->store(), new DepositRetention());
+
+        try {
+            $purger->purge(new \DateTimeImmutable('+30 days'));
+            self::fail('The purge waits for the lock, then gives up');
+        } catch (\Throwable $failure) {
+            self::assertStringContainsString('Lock wait timeout', (string) $failure);
+        } finally {
+            Propel::getConnection()->exec('SET SESSION innodb_lock_wait_timeout = 50');
+        }
+
+        foreach ($deposit->files as $file) {
+            self::assertFileExists($file->path);
+        }
+    }
+
     public function testAPreparationOfTheFeaturesCannotStartWhileAFileChangeHoldsTheDeposit(): void
     {
         $deposit = $this->deposited();
@@ -262,7 +257,7 @@ final class DepositLockTest extends DepositTestCase
             (new FeatureRunRepository())->create($model, $deposit->id, [], 3);
             self::fail('The run must wait for the deposit row');
         } catch (\PDOException|\Propel\Runtime\Exception\PropelException $failure) {
-            self::assertStringContainsString('Lock wait timeout', $failure->getMessage());
+            self::assertStringContainsString('Lock wait timeout', (string) $failure);
         }
 
         self::assertSame(0, FeatureRunQuery::create()->filterByDepositId($deposit->id)->count());

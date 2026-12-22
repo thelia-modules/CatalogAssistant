@@ -28,6 +28,8 @@ use CsvImporter\Model\CsvImporterJob;
 use CsvImporter\Profile\ImportProfile;
 use CsvImporter\Profile\ProfileRepository;
 use CsvImporter\Reader\CsvFormula;
+use CsvImporter\Report\ReportMessage;
+use Thelia\Log\Tlog;
 
 /**
  * Starts the import of a work file by the profile of its supplier model, through the services of
@@ -36,6 +38,8 @@ use CsvImporter\Reader\CsvFormula;
  */
 final readonly class ImportLauncher
 {
+    public const NOT_PREPARED = 'The import of this supplier model could not be prepared. The detail is in the log of the shop.';
+
     private const PROFILE_PREFIX = 'Catalog assistant: ';
     private const SAMPLE_LINES = 20;
 
@@ -50,14 +54,15 @@ final readonly class ImportLauncher
     }
 
     /**
-     * @param list<string>|null $workColumns the columns of the work file
+     * @param list<string>|null                   $workColumns the columns of the work file
+     * @param \Closure(CsvImporterJob): void|null $beforeStart records the job before a worker may take it
      *
      * @return array{job: CsvImporterJob, started: bool} a job that could not be started stays queued
      *
      * @throws UploadRefused        when the work file is not one the import accepts
      * @throws InvalidSupplierModel when the model cannot be imported; the work file is then left where it is
      */
-    public function launch(SupplierModelDefinition $model, string $workFilePath, bool $dryRun, ?int $adminId = null, ?array $workColumns = null): array
+    public function launch(SupplierModelDefinition $model, string $workFilePath, bool $dryRun, ?int $adminId = null, ?array $workColumns = null, ?\Closure $beforeStart = null): array
     {
         $mapping = ImportMapping::fromJson($this->generator->generate($model, $workColumns, $this->sampleOf($workFilePath)));
         $staged = $this->uploads->stageFromPath($workFilePath, basename($workFilePath));
@@ -66,19 +71,35 @@ final readonly class ImportLauncher
             $profile = $this->profiles->save($this->profileOf($model, $mapping));
 
             if (null !== $model->id && $model->profileId !== $profile->id) {
-                $this->models->save($model->withProfileId($profile->id));
+                $this->models->linkProfile($model->id, $profile->id);
             }
 
             $job = $this->jobs->create($profile->id, $staged['path'], $staged['name'], ImportMode::CreateOrUpdate, $dryRun, $adminId);
         } catch (\Throwable $failure) {
             $this->uploads->discard($staged['path']);
 
-            throw new InvalidSupplierModel('The import of the model "'.$model->name.'" could not be prepared: '.$failure->getMessage(), 0, $failure);
+            // What the database says is for whoever looks after the shop, not for the screen of the merchant
+            Tlog::getInstance()->error(\sprintf('Catalog assistant: the import of the supplier model "%s" could not be prepared: %s', $model->name, $failure));
+
+            throw new InvalidSupplierModel(self::NOT_PREPARED, 0, $failure);
         }
 
         @unlink($workFilePath);
 
-        return ['job' => $job, 'started' => $this->starter->start($job)];
+        try {
+            if (null !== $beforeStart) {
+                $beforeStart($job);
+            }
+
+            $started = $this->starter->start($job);
+        } catch (\Throwable $failure) {
+            // Nothing took the job: it is ended, so that what recorded it can ask again
+            $this->jobs->markFailed($job, new ReportMessage('The job was abandoned'));
+
+            throw $failure;
+        }
+
+        return ['job' => $job, 'started' => $started];
     }
 
     /**

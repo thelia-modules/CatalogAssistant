@@ -176,7 +176,7 @@ final class DepositScreensTest extends DepositScreenTestCase
         $this->assertWriteIsGuarded('/admin/catalog-assistant/deposit/'.$id.'/simulate', AccessManager::CREATE, [], $counts);
 
         $this->loginAs($this->factory->admin());
-        $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $this->token()]);
+        $this->simulate($id);
         $this->finish($this->jobOf($id, 'SimulationJobId'));
 
         $this->assertWriteIsGuarded('/admin/catalog-assistant/deposit/'.$id.'/import', AccessManager::UPDATE, ['confirm' => '1'], $counts, [AccessManager::VIEW, AccessManager::CREATE]);
@@ -346,7 +346,7 @@ final class DepositScreensTest extends DepositScreenTestCase
         $page = $this->get('/admin/catalog-assistant/deposit/'.$id);
         self::assertCount(0, $page->filter('[data-testid="catalog-assistant-deposit-import-form"]'), 'no import form before a simulation');
 
-        $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $token]);
+        $this->simulate($id);
         self::assertCount(1, $this->starter->started);
         $simulation = $this->jobOf($id, 'SimulationJobId');
         self::assertSame(1, (int) $simulation->getDryRun());
@@ -368,6 +368,7 @@ final class DepositScreensTest extends DepositScreenTestCase
 
         $this->post('/admin/catalog-assistant/deposit/'.$id.'/import', ['_token' => $token, 'confirm' => '1']);
         self::assertResponseRedirects('/admin/catalog-assistant/deposit/'.$id);
+        $this->runQueuedDepositPreparation();
         $import = $this->jobOf($id, 'ImportJobId');
         self::assertSame(0, (int) $import->getDryRun());
         self::assertCount(2, $this->starter->started);
@@ -390,7 +391,7 @@ final class DepositScreensTest extends DepositScreenTestCase
         $model = $this->savedModel();
         $id = $this->depositFiles(['acme_tarif_2026.csv' => self::TARIFF, 'acme_caracteristiques_2026.csv' => self::FEATURES], (string) $model->id);
 
-        $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $this->token()]);
+        $this->simulate($id);
         $simulation = $this->jobOf($id, 'SimulationJobId');
         $this->finish($simulation, created: 0);
         (new ImportJobRepository())->addLine($simulation, 0, 'info', null, new ReportMessage('Images: %remote addresses would be downloaded, %refused refused', ['%remote' => '3', '%refused' => '0', ImagePass::TO_WRITE => '3']));
@@ -408,7 +409,7 @@ final class DepositScreensTest extends DepositScreenTestCase
         $model = $this->savedModel();
         $id = $this->depositFiles(['acme_tarif_2026.csv' => self::TARIFF, 'acme_caracteristiques_2026.csv' => self::FEATURES], (string) $model->id);
 
-        $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $token]);
+        $this->simulate($id);
         $simulation = $this->jobOf($id, 'SimulationJobId');
         $this->finish($simulation, created: 0, failed: 20);
 
@@ -416,9 +417,8 @@ final class DepositScreensTest extends DepositScreenTestCase
         self::assertCount(0, $page->filter('[data-testid="catalog-assistant-deposit-import-form"]'));
         self::assertStringContainsString('rows refused: 20', $page->filter('[data-testid="catalog-assistant-deposit-import-nothing"]')->text());
 
-        $this->post('/admin/catalog-assistant/deposit/'.$id.'/import', ['_token' => $token, 'confirm' => '1']);
-        $this->client->followRedirect();
-        self::assertStringContainsString('nothing to import', $this->client->getCrawler()->filter('[data-testid="bo-flash-error"]')->text());
+        $this->import($id);
+        self::assertStringContainsString('nothing to import', $this->get('/admin/catalog-assistant/deposit/'.$id)->filter('[data-testid="catalog-assistant-deposit-preparation-error"]')->text());
         self::assertNull(DepositQuery::create()->findPk($id)->getImportJobId());
         self::assertCount(1, $this->starter->started, 'no import is started');
     }
@@ -430,9 +430,9 @@ final class DepositScreensTest extends DepositScreenTestCase
         $model = $this->savedModel();
         $id = $this->depositFiles(['acme_tarif_2026.csv' => self::TARIFF, 'acme_caracteristiques_2026.csv' => self::FEATURES], (string) $model->id);
 
-        $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $token]);
+        $this->simulate($id);
         $this->finish($this->jobOf($id, 'SimulationJobId'));
-        $this->post('/admin/catalog-assistant/deposit/'.$id.'/import', ['_token' => $token, 'confirm' => '1']);
+        $this->import($id);
         $import = $this->jobOf($id, 'ImportJobId');
         $this->finish($import, created: 0, failed: 20);
 
@@ -532,13 +532,14 @@ final class DepositScreensTest extends DepositScreenTestCase
 
         $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $this->token()]);
         self::assertResponseRedirects('/admin/catalog-assistant/deposit/'.$id);
+        $this->runQueuedDepositPreparation();
         self::assertCount(1, $this->starter->started);
         $simulation = $this->jobOf($id, 'SimulationJobId');
         $this->finish($simulation);
         $page = $this->get('/admin/catalog-assistant/deposit/'.$id);
         self::assertSame('/admin/csv-importer/job/'.$simulation->getId(), $page->filter('[data-testid="catalog-assistant-deposit-simulation-link"]')->attr('href'));
 
-        $this->post('/admin/catalog-assistant/deposit/'.$id.'/import', ['_token' => $this->token(), 'confirm' => '1']);
+        $this->import($id);
         self::assertCount(2, $this->starter->started);
         self::assertNotNull(DepositQuery::create()->findPk($id)->getImportJobId());
     }

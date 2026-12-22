@@ -14,14 +14,14 @@ CREATE TABLE `catalog_assistant_supplier_model`
     `id` INTEGER NOT NULL AUTO_INCREMENT,
     `name` VARCHAR(100) NOT NULL,
     `version` INTEGER DEFAULT 1 NOT NULL,
-    `headers` TEXT NOT NULL,
-    `file_patterns` TEXT NOT NULL,
-    `files` TEXT NOT NULL,
+    `headers` MEDIUMTEXT NOT NULL,
+    `file_patterns` MEDIUMTEXT NOT NULL,
+    `files` MEDIUMTEXT NOT NULL,
     `join_key` VARCHAR(255) NOT NULL,
     `decimal_separator` VARCHAR(1),
     `profile_id` INTEGER,
-    `profile` TEXT NOT NULL,
-    `dictionaries` TEXT NOT NULL,
+    `profile` MEDIUMTEXT NOT NULL,
+    `dictionaries` MEDIUMTEXT NOT NULL,
     `instruction` TEXT,
     `settings` TEXT,
     `created_at` TIMESTAMP NULL,
@@ -118,8 +118,8 @@ CREATE TABLE `catalog_assistant_analysis_series`
     `name` VARCHAR(100) NOT NULL,
     `locale` VARCHAR(8) NOT NULL,
     `status` VARCHAR(16) DEFAULT 'open' NOT NULL,
-    `proposed_model` TEXT,
-    `pending_marks` TEXT,
+    `proposed_model` MEDIUMTEXT,
+    `pending_marks` MEDIUMTEXT,
     `created_at` TIMESTAMP NULL,
     `updated_at` TIMESTAMP NULL,
     PRIMARY KEY (`id`),
@@ -146,8 +146,8 @@ CREATE TABLE `catalog_assistant_analysis_question`
     `rows_concerned` INTEGER DEFAULT 0 NOT NULL,
     `certainty` DOUBLE NOT NULL,
     `status` VARCHAR(16) DEFAULT 'open' NOT NULL,
-    `proposal` TEXT NOT NULL,
-    `given_answer` TEXT,
+    `proposal` MEDIUMTEXT NOT NULL,
+    `given_answer` MEDIUMTEXT,
     PRIMARY KEY (`id`),
     INDEX `idx_catalog_assistant_analysis_question_series` (`series_id`, `position`),
     CONSTRAINT `fk_catalog_assistant_analysis_question_series`
@@ -329,7 +329,7 @@ CREATE TABLE `catalog_assistant_deposit`
     `id` INTEGER NOT NULL AUTO_INCREMENT,
     `supplier_model_id` INTEGER,
     `model_name` VARCHAR(100),
-    `files` TEXT NOT NULL,
+    `files` MEDIUMTEXT NOT NULL,
     `simulation_job_id` INTEGER,
     `simulation_fingerprint` VARCHAR(64),
     `simulated_at` TIMESTAMP NULL,
@@ -361,7 +361,7 @@ CREATE TABLE `catalog_assistant_analysis_run`
     `deposit_id` INTEGER NOT NULL,
     `status` VARCHAR(16) NOT NULL,
     `locale` VARCHAR(10) NOT NULL,
-    `outcome` TEXT,
+    `outcome` MEDIUMTEXT,
     `error` VARCHAR(255),
     `error_parameters` TEXT,
     `retry_later` TINYINT(1) DEFAULT 0 NOT NULL,
@@ -413,6 +413,37 @@ CREATE TABLE `catalog_assistant_feature_run`
         ON UPDATE CASCADE
         ON DELETE CASCADE,
     CONSTRAINT `fk_catalog_assistant_feature_run_deposit`
+        FOREIGN KEY (`deposit_id`)
+        REFERENCES `catalog_assistant_deposit` (`id`)
+        ON UPDATE CASCADE
+        ON DELETE CASCADE
+) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_general_ci' ROW_FORMAT=DYNAMIC;
+
+-- ---------------------------------------------------------------------
+-- catalog_assistant_import_run
+-- ---------------------------------------------------------------------
+
+DROP TABLE IF EXISTS `catalog_assistant_import_run`;
+
+CREATE TABLE `catalog_assistant_import_run`
+(
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `deposit_id` INTEGER NOT NULL,
+    `dry_run` TINYINT(1) DEFAULT 0 NOT NULL,
+    `status` VARCHAR(16) NOT NULL,
+    `job_started` TINYINT(1) DEFAULT 0 NOT NULL,
+    `error` TEXT,
+    `error_domain` VARCHAR(64),
+    `error_parameters` TEXT,
+    `previous_import_job_id` INTEGER,
+    `owner_token` VARCHAR(64),
+    `heartbeat_at` TIMESTAMP NULL,
+    `admin_id` INTEGER,
+    `created_at` TIMESTAMP NULL,
+    `updated_at` TIMESTAMP NULL,
+    PRIMARY KEY (`id`),
+    INDEX `idx_catalog_assistant_import_run_deposit` (`deposit_id`, `id`),
+    CONSTRAINT `fk_catalog_assistant_import_run_deposit`
         FOREIGN KEY (`deposit_id`)
         REFERENCES `catalog_assistant_deposit` (`id`)
         ON UPDATE CASCADE

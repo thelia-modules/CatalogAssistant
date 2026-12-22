@@ -20,10 +20,13 @@ use CatalogAssistant\Analysis\Run\RunAnalysisHandler;
 use CatalogAssistant\CatalogAssistant;
 use CatalogAssistant\Deposit\DepositRepository;
 use CatalogAssistant\Deposit\DepositStore;
+use CatalogAssistant\Deposit\Run\RunDepositImport;
+use CatalogAssistant\Deposit\Run\RunDepositImportHandler;
 use CatalogAssistant\Merge\ReaderFactoryWorkSourceOpener;
 use CatalogAssistant\Model\DepositQuery;
 use CatalogAssistant\Model\Map\AnalysisRunTableMap;
 use CatalogAssistant\Model\Map\DepositTableMap;
+use CatalogAssistant\Model\Map\ImportRunTableMap;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
 use CatalogAssistant\Supplier\SupplierModelRepository;
 use CatalogAssistant\Tests\Ai\ScriptedGateway;
@@ -295,6 +298,32 @@ abstract class DepositScreenTestCase extends WebIntegrationTestCase
         (static::getContainer()->get(RunAnalysisHandler::class))($message);
         AnalysisRunTableMap::clearInstancePool();
         DepositTableMap::clearInstancePool();
+    }
+
+    protected function runQueuedDepositPreparation(): void
+    {
+        self::assertNotEmpty($this->bus->messages, 'the preparation was handed to the queue');
+        $message = $this->bus->messages[array_key_last($this->bus->messages)];
+        self::assertInstanceOf(RunDepositImport::class, $message);
+
+        (static::getContainer()->get(RunDepositImportHandler::class))($message);
+        DepositTableMap::clearInstancePool();
+        ImportRunTableMap::clearInstancePool();
+    }
+
+    /**
+     * Asks the simulation through the screen, then prepares it as the worker would.
+     */
+    protected function simulate(int $depositId): void
+    {
+        $this->post('/admin/catalog-assistant/deposit/'.$depositId.'/simulate', ['_token' => $this->token()]);
+        $this->runQueuedDepositPreparation();
+    }
+
+    protected function import(int $depositId): void
+    {
+        $this->post('/admin/catalog-assistant/deposit/'.$depositId.'/import', ['_token' => $this->token(), 'confirm' => '1']);
+        $this->runQueuedDepositPreparation();
     }
 
     protected function jobOf(int $depositId, string $column): \CsvImporter\Model\CsvImporterJob

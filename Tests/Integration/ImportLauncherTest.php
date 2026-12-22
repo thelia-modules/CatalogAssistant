@@ -28,10 +28,14 @@ use CsvImporter\Job\ImportJobRepository;
 use CsvImporter\Job\JobStatus;
 use CsvImporter\Mapping\ImportMapping;
 use CsvImporter\Mapping\MappingValidator;
+use CsvImporter\Model\CsvImporterJob;
+use CsvImporter\Model\CsvImporterJobQuery;
+use CsvImporter\Model\CsvImporterProfileQuery;
 use CsvImporter\Parsing\NumberParser;
 use CsvImporter\Profile\ImportProfile;
 use CsvImporter\Profile\ProfileRepository;
 use CsvImporter\Rule\RuleSetFactory;
+use Propel\Runtime\Propel;
 use Thelia\Test\IntegrationTestCase;
 
 final class ImportLauncherTest extends IntegrationTestCase
@@ -174,8 +178,8 @@ final class ImportLauncherTest extends IntegrationTestCase
     {
         $launcher = $this->launcher(new RecordingJobStarter());
         $first = $launcher->launch($this->savedModel(), $this->workFile('a.csv'), true);
-        \Propel\Runtime\Propel::getConnection()->exec('UPDATE csv_importer_job SET profile_id = NULL WHERE id = '.(int) $first['job']->getId());
-        \CsvImporter\Model\CsvImporterProfileQuery::create()->filterById($first['job']->getProfileId())->delete();
+        Propel::getConnection()->exec('UPDATE csv_importer_job SET profile_id = NULL WHERE id = '.(int) $first['job']->getId());
+        CsvImporterProfileQuery::create()->filterById($first['job']->getProfileId())->delete();
         (new ProfileRepository())->save(new ImportProfile(null, 'Catalog assistant: Acme Distribution', ';', 'UTF-8', null, ImportMapping::fromJson('{"REF":{"field":"reference"}}')));
 
         $second = $launcher->launch((new SupplierModelRepository())->findByName('Acme Distribution'), $this->workFile('b.csv'), true);
@@ -194,6 +198,8 @@ final class ImportLauncherTest extends IntegrationTestCase
             self::fail('The administrator id does not fit the job');
         } catch (InvalidSupplierModel $refused) {
             self::assertStringContainsString('could not be prepared', $refused->getMessage());
+            self::assertStringNotContainsString('SQLSTATE', $refused->getMessage(), 'the detail of the database is for the log');
+            self::assertStringNotContainsString('admin_id', $refused->getMessage());
         }
 
         self::assertFileExists($work);
@@ -272,5 +278,59 @@ final class ImportLauncherTest extends IntegrationTestCase
         self::assertSame([], $starter->started);
         self::assertCount($profiles, (new ProfileRepository())->all());
         self::assertSame([], glob($this->directory().'/project/var/csv-importer/uploads/*') ?: []);
+    }
+
+    public function testAJobThatCouldNotBeRecordedIsEndedAndNeverStarted(): void
+    {
+        $starter = new RecordingJobStarter();
+        $created = null;
+
+        try {
+            $this->launcher($starter)->launch($this->savedModel(), $this->workFile('a.csv'), false, null, null, static function (CsvImporterJob $job) use (&$created): void {
+                $created = $job;
+
+                throw new \RuntimeException('The deposit could not be written');
+            });
+            self::fail('The failure goes up');
+        } catch (\RuntimeException) {
+        }
+
+        self::assertSame([], $starter->started);
+        self::assertSame(JobStatus::Failed->value, CsvImporterJobQuery::create()->findPk($created->getId())->getStatus());
+    }
+
+    /**
+     * The category of each product is a rule of the profile: a supplier of thousands of references makes a large one.
+     */
+    public function testTheProfileOfAModelOfThousandsOfReferencesIsSavedWhole(): void
+    {
+        $column = Propel::getConnection()->prepare('SELECT `DATA_TYPE` FROM `information_schema`.`COLUMNS` WHERE `TABLE_SCHEMA` = DATABASE() AND `TABLE_NAME` = \'csv_importer_profile\' AND `COLUMN_NAME` = \'mapping\'');
+        $column->execute();
+
+        if ('text' === $column->fetchColumn()) {
+            self::markTestSkipped('CsvImporter holds a mapping of 64 KB at most before its version 2.1.1');
+        }
+
+        $data = SupplierModelDefinitionTest::example();
+        $data['dictionaries']['references'] = [];
+
+        foreach ($data['profile']['columns'] as $column => $target) {
+            if ('category' === $target['field']) {
+                unset($data['profile']['columns'][$column]);
+            }
+        }
+
+        for ($reference = 1; $reference <= 3000; ++$reference) {
+            $data['dictionaries']['references'][\sprintf('REF-%06d', $reference)] = 'Casques > Modulables';
+        }
+
+        $model = (new SupplierModelRepository())->save(SupplierModelDefinition::fromArray($data));
+
+        $launched = $this->launcher(new RecordingJobStarter())->launch($model, $this->workFile('large.csv'), true);
+
+        $stored = CsvImporterProfileQuery::create()->findPk($launched['job']->getProfileId())->getMapping();
+        self::assertGreaterThan(65535, \strlen($stored));
+        $maps = array_filter((new ProfileRepository())->find($launched['job']->getProfileId())->mapping->rules, static fn (array $rule): bool => isset($rule['values']['REF-003000']));
+        self::assertCount(1, $maps, 'the profile is read back whole');
     }
 }

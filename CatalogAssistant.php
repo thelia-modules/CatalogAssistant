@@ -18,7 +18,9 @@ use CatalogAssistant\Schedule\PurgeScheduleDefault;
 use CatalogAssistant\Security\AdminResourceSeeder;
 use CatalogAssistant\Security\CatalogAssistantAdminResourcesCompiler;
 use Propel\Runtime\Connection\ConnectionInterface;
+use Propel\Runtime\Propel;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ServicesConfigurator;
+use Thelia\Core\Install\Database;
 use Thelia\Module\BaseModule;
 
 class CatalogAssistant extends BaseModule
@@ -27,6 +29,7 @@ class CatalogAssistant extends BaseModule
 
     public function postActivation(?ConnectionInterface $con = null): void
     {
+        $this->upgradeSchema($con ?? Propel::getConnection());
         (new AdminResourceSeeder())->seed();
     }
 
@@ -37,6 +40,34 @@ class CatalogAssistant extends BaseModule
     public function update($currentVersion, $newVersion, ?ConnectionInterface $con = null): void
     {
         (new AdminResourceSeeder())->seed();
+    }
+
+    /**
+     * A schema change commits the open transaction: it is played once the update is committed. Nothing calls this again
+     * if it fails, so the next activation plays the scripts too.
+     */
+    public function postUpdate(string $currentVersion, string $newVersion): void
+    {
+        $this->upgradeSchema(Propel::getConnection());
+    }
+
+    /**
+     * Every script can be replayed. A module whose tables were never installed has nothing to upgrade.
+     */
+    private function upgradeSchema(ConnectionInterface $connection): void
+    {
+        $statement = $connection->prepare('SELECT COUNT(*) FROM `information_schema`.`TABLES` WHERE `TABLE_SCHEMA` = DATABASE() AND `TABLE_NAME` = \'catalog_assistant_deposit\'');
+        $statement->execute();
+
+        if (1 !== (int) $statement->fetchColumn()) {
+            return;
+        }
+
+        $database = new Database($connection);
+
+        foreach (glob(__DIR__.'/Config/update/*.sql') ?: [] as $script) {
+            $database->insertSql(null, [$script]);
+        }
     }
 
     public static function getCompilers(): array

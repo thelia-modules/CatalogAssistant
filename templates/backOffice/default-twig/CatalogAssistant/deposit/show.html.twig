@@ -165,6 +165,10 @@
                                 {{ 'The analysis has questions for you.'|trans({}, domain) }}
                                 <a class="btn btn-sm btn-primary ms-2" href="{{ path('catalogassistant.series.show', {id: analysis.series_id}) }}" data-testid="catalog-assistant-deposit-series-link">{{ 'Answer the questions'|trans({}, domain) }}</a>
                             </p>
+                            {# Once a simulation is over, what it reports is what will be created #}
+                            {% if simulation_creations is null %}
+                                {{ include('CatalogAssistant/series/_creations.html.twig', {creations: analysis.creations}) }}
+                            {% endif %}
                         {% else %}
                             <p data-testid="catalog-assistant-deposit-model-ready">{{ 'The supplier model is ready: nothing to ask.'|trans({}, domain) }}</p>
                         {% endif %}
@@ -206,6 +210,44 @@
         <div class="card mb-4" data-testid="catalog-assistant-deposit-import-card">
             <div class="card-header">{{ 'Simulation and import'|trans({}, domain) }}</div>
             <div class="card-body">
+                {% set preparing = preparation is not null and preparation.living %}
+                {% set waiting_without_worker = preparing and preparation.not_started %}
+                {% set may_act_on_preparation = preparation is not null and ((preparation.dry_run and can_create) or (not preparation.dry_run and can_update)) %}
+                {% if preparing %}
+                    <div class="alert alert-info" role="status" data-testid="catalog-assistant-deposit-preparing">
+                        {{ preparation.dry_run ? 'The simulation is being prepared: the files are merged, then the simulation starts.'|trans({}, domain) : 'The import is being prepared: the files are merged again, then the import starts.'|trans({}, domain) }}
+                    </div>
+                {% endif %}
+                {% if waiting_without_worker %}
+                    <div class="alert alert-warning" data-testid="catalog-assistant-deposit-preparation-waiting">
+                        {{ 'No worker took the preparation. Start one with this command:'|trans({}, domain) }}
+                        <code data-testid="catalog-assistant-deposit-preparation-command">{{ console_command }}</code>
+                        {% if may_act_on_preparation %}
+                            <form method="post" action="{{ path(preparation.dry_run ? 'catalogassistant.deposit.simulate' : 'catalogassistant.deposit.import', {id: deposit.id}) }}" class="mt-2">
+                                <input type="hidden" name="_token" value="{{ assignToken() }}">
+                                <input type="hidden" name="resume" value="1">
+                                <button type="submit" class="btn btn-outline-primary" data-testid="catalog-assistant-deposit-preparation-resume">{{ 'Hand the preparation out again'|trans({}, domain) }}</button>
+                            </form>
+                        {% endif %}
+                    </div>
+                {% endif %}
+                {% if preparing and preparation.queued and may_act_on_preparation %}
+                    <form method="post" action="{{ path(preparation.dry_run ? 'catalogassistant.deposit.simulate' : 'catalogassistant.deposit.import', {id: deposit.id}) }}" class="mb-3">
+                        <input type="hidden" name="_token" value="{{ assignToken() }}">
+                        <input type="hidden" name="cancel" value="1">
+                        <button type="submit" class="btn btn-outline-secondary" data-testid="catalog-assistant-deposit-preparation-cancel">{{ 'Cancel the preparation'|trans({}, domain) }}</button>
+                    </form>
+                {% endif %}
+                {% if preparation is not null and preparation.stale %}
+                    <div class="alert alert-warning" data-testid="catalog-assistant-deposit-preparation-stale">{{ 'The preparation lost its worker. Start it again.'|trans({}, domain) }}</div>
+                {% endif %}
+                {% if preparation is not null and preparation.error %}
+                    <div class="alert alert-danger text-break" data-testid="catalog-assistant-deposit-preparation-error">{{ preparation.error }}</div>
+                {% endif %}
+                {% if preparation is not null and preparation.job_waiting %}
+                    <div class="alert alert-warning" data-testid="catalog-assistant-deposit-preparation-job-waiting">{{ preparation.dry_run ? 'The simulation is waiting: no worker took it yet'|trans({}, domain) : 'The import is waiting: no worker took it yet'|trans({}, domain) }}</div>
+                {% endif %}
+
                 <h2 class="h6">{{ 'Simulation'|trans({}, domain) }}</h2>
                 {% if simulation %}
                     <p class="mb-2">
@@ -216,8 +258,11 @@
                 {% else %}
                     <p class="text-muted" data-testid="catalog-assistant-deposit-simulation-none">{{ 'Nothing is simulated yet. A simulation changes nothing in the catalog.'|trans({}, domain) }}</p>
                 {% endif %}
+                {% if simulation_creations is not null and import_open %}
+                    {{ include('CatalogAssistant/deposit/_simulation_creations.html.twig', {creations: simulation_creations}) }}
+                {% endif %}
                 {% include 'CatalogAssistant/deposit/_merge_collisions.html.twig' %}
-                {% if can_create %}
+                {% if can_create and not preparing %}
                     <form method="post" action="{{ path('catalogassistant.deposit.simulate', {id: deposit.id}) }}" class="mb-4" data-testid="catalog-assistant-deposit-simulate-form">
                         <input type="hidden" name="_token" value="{{ assignToken() }}">
                         <button type="submit" class="btn btn-outline-primary" data-testid="catalog-assistant-deposit-simulate">{{ simulation ? 'Simulate again'|trans({}, domain) : 'Simulate the import'|trans({}, domain) }}</button>
@@ -238,6 +283,8 @@
                         <a class="btn btn-sm btn-primary" href="{{ path('catalogassistant.writing.show', {id: model.id}) }}" data-testid="catalog-assistant-deposit-writing-link">{{ 'Write the texts of the sheets'|trans({}, domain) }}</a>
                         <a class="btn btn-sm btn-outline-primary" href="{{ path('catalogassistant.review', {id: model.id}) }}" data-testid="catalog-assistant-deposit-review-link">{{ 'Review the sheets'|trans({}, domain) }}</a>
                     </p>
+                {% elseif preparing %}
+                    <p class="text-muted mb-0" data-testid="catalog-assistant-deposit-import-preparing">{{ 'The import is offered once a simulation is done.'|trans({}, domain) }}</p>
                 {% elseif can_update and import_open %}
                     {% if simulation and simulation.finished and not simulation.writes %}
                         <p class="alert alert-warning mb-0" data-testid="catalog-assistant-deposit-import-nothing">{{ 'This simulation creates and updates nothing (rows refused: %failed%, rows unchanged: %unchanged%). There is nothing to import.'|trans({'%failed%': simulation.failed, '%unchanged%': simulation.unchanged}, domain) }}</p>

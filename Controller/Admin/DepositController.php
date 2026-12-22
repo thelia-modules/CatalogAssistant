@@ -25,16 +25,15 @@ use CatalogAssistant\Admin\SizeFormatter;
 use CatalogAssistant\Admin\SubmissionLedger;
 use CatalogAssistant\Analysis\Run\AnalysisLauncher;
 use CatalogAssistant\Analysis\Run\AnalysisRefused;
-use CatalogAssistant\Analysis\Run\AnalysisRunner;
 use CatalogAssistant\Deposit\Deposit;
-use CatalogAssistant\Deposit\DepositImport;
 use CatalogAssistant\Deposit\DepositRefused;
 use CatalogAssistant\Deposit\DepositRepository;
 use CatalogAssistant\Deposit\DepositStore;
+use CatalogAssistant\Deposit\Run\DepositImportLauncher;
+use CatalogAssistant\Deposit\Run\ImportRunProgress;
+use CatalogAssistant\Deposit\Run\ImportRunStatus;
 use CatalogAssistant\Supplier\InvalidSupplierModel;
 use CatalogAssistant\Supplier\SupplierModelRepository;
-use CsvImporter\Admin\UploadRefused;
-use CsvImporter\Reader\UnreadableFileException;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -52,8 +51,6 @@ use Thelia\Model\Lang;
  */
 final readonly class DepositController
 {
-    private const CSV_IMPORTER_DOMAIN = 'csvimporter.bo.default-twig';
-
     public function __construct(
         private ScreenAccess $access,
         private ScreenRenderer $screens,
@@ -64,7 +61,7 @@ final readonly class DepositController
         private DepositRepository $deposits,
         private SupplierModelRepository $models,
         private AnalysisLauncher $analyses,
-        private DepositImport $imports,
+        private DepositImportLauncher $preparations,
         private DropZoneLimits $limits,
         private SizeFormatter $sizes,
         private SubmissionLedger $submissions,
@@ -295,19 +292,19 @@ final readonly class DepositController
             return $this->feedback->notFound();
         }
 
-        $this->keepWorking();
+        if ('1' === $request->request->get('cancel')) {
+            return $this->cancelled($request, $id, true, AccessManager::CREATE);
+        }
 
         try {
-            $launched = $this->imports->simulate($id, $this->access->adminId());
-        } catch (\Throwable $failure) {
-            return $this->importRefused($request, $id, $failure);
+            $preparation = '1' === $request->request->get('resume') ? $this->resumed($id, true) : $this->preparations->simulate($id, $this->access->adminId());
+        } catch (DepositRefused|InvalidSupplierModel $refused) {
+            return $this->importRefused($request, $id, $refused);
         }
 
         $this->access->log(AccessManager::CREATE, 'Catalog assistant: simulation asked', $id);
 
-        return $launched['started']
-            ? $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], 'The simulation is running: this page follows it', [], 'success')
-            : $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], 'The simulation is waiting: no worker took it yet', [], 'warning');
+        return $this->asked($request, $preparation);
     }
 
     #[Route('/admin/catalog-assistant/deposit/{id}/import', name: 'catalogassistant.deposit.import', methods: ['POST'], requirements: ['id' => '\d+'])]
@@ -325,23 +322,89 @@ final readonly class DepositController
             return $this->feedback->notFound();
         }
 
-        if ('1' !== $request->request->get('confirm')) {
+        if ('1' === $request->request->get('cancel')) {
+            return $this->cancelled($request, $id, false, AccessManager::UPDATE);
+        }
+
+        // Handing out an import already confirmed needs no second tick
+        $resume = '1' === $request->request->get('resume');
+
+        if (!$resume && '1' !== $request->request->get('confirm')) {
             return $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], 'Tick the box to confirm that the catalog may be changed');
         }
 
-        $this->keepWorking();
-
         try {
-            $launched = $this->imports->import($id, $this->access->adminId());
-        } catch (\Throwable $failure) {
-            return $this->importRefused($request, $id, $failure);
+            $preparation = $resume ? $this->resumed($id, false) : $this->preparations->import($id, $this->access->adminId());
+        } catch (DepositRefused|InvalidSupplierModel $refused) {
+            return $this->importRefused($request, $id, $refused);
         }
 
         $this->access->log(AccessManager::UPDATE, 'Catalog assistant: import asked', $id);
 
-        return $launched['started']
-            ? $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], 'The import is running: this page follows it', [], 'success')
-            : $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], 'The import is waiting: no worker took it yet', [], 'warning');
+        return $this->asked($request, $preparation);
+    }
+
+    /**
+     * Cancelling takes the right and the token of what the preparation prepares.
+     */
+    private function cancelled(Request $request, int $id, bool $dryRun, string $access): Response
+    {
+        try {
+            $latest = $this->preparations->latestOfDeposit($id);
+
+            if ($dryRun !== $latest?->dryRun) {
+                throw new DepositRefused(DepositImportLauncher::NOT_CANCELLABLE);
+            }
+
+            $this->preparations->cancel($latest->runId);
+        } catch (DepositRefused $refused) {
+            return $this->importRefused($request, $id, $refused);
+        }
+
+        $this->access->log($access, 'Catalog assistant: preparation cancelled', $id);
+
+        return $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], 'The preparation is cancelled', [], 'success');
+    }
+
+    /**
+     * The preparation of this kind that waits: the right asked for is the one of what it prepares.
+     *
+     * @throws DepositRefused
+     */
+    private function resumed(int $id, bool $dryRun): ImportRunProgress
+    {
+        $latest = $this->preparations->latestOfDeposit($id);
+
+        if ($dryRun !== $latest?->dryRun) {
+            throw new DepositRefused(DepositImportLauncher::NOT_WAITING);
+        }
+
+        return $this->preparations->resume($latest->runId);
+    }
+
+    /**
+     * A preparation waits for its worker. In a shop without a queue it is over already, and its status says how.
+     */
+    private function asked(Request $request, ImportRunProgress $preparation): RedirectResponse
+    {
+        $parameters = ['id' => $preparation->depositId];
+
+        if (ImportRunStatus::Failed->value === $preparation->status) {
+            return $this->feedback->back($request, 'catalogassistant.deposit.show', $parameters, $this->presenter->failureOf($preparation));
+        }
+
+        if (ImportRunStatus::Done->value === $preparation->status) {
+            [$message, $type] = match (true) {
+                $preparation->jobStarted => [$preparation->dryRun ? 'The simulation is running: this page follows it' : 'The import is running: this page follows it', 'success'],
+                default => [$preparation->dryRun ? 'The simulation is waiting: no worker took it yet' : 'The import is waiting: no worker took it yet', 'warning'],
+            };
+        } elseif ($preparation->started) {
+            [$message, $type] = [$preparation->dryRun ? 'The simulation is being prepared: this page follows it' : 'The import is being prepared: this page follows it', 'success'];
+        } else {
+            [$message, $type] = ['The preparation is waiting: no worker took it yet', 'warning'];
+        }
+
+        return $this->feedback->back($request, 'catalogassistant.deposit.show', $parameters, $message, [], $type);
     }
 
     /**
@@ -487,39 +550,14 @@ final readonly class DepositController
     }
 
     /**
-     * The files of the deposit are merged in the request, which takes as long as the files are long: it must neither be
-     * stopped by the time limit of the server nor by a merchant who closes the page, since a merge cut short after the
-     * import claimed the deposit leaves nothing to show for it.
+     * The refusals a request can give without reading a file: the others are told by the preparation.
      */
-    private function keepWorking(): void
+    private function importRefused(Request $request, int $id, DepositRefused|InvalidSupplierModel $refused): RedirectResponse
     {
-        ignore_user_abort(true);
-        set_time_limit(0);
-    }
-
-    /**
-     * Only the refusals the services give are shown; anything else is a defect and goes up.
-     */
-    private function importRefused(Request $request, int $id, \Throwable $failure): RedirectResponse
-    {
-        if ($failure instanceof DepositRefused) {
-            return $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], $failure->getMessage(), $failure->parameters);
+        if ($refused instanceof DepositRefused) {
+            return $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], $refused->getMessage(), $refused->parameters);
         }
 
-        if ($failure instanceof UploadRefused) {
-            $this->feedback->flash($request, 'error', $failure->getMessage(), $failure->parameters, self::CSV_IMPORTER_DOMAIN);
-
-            return new RedirectResponse($this->urls->generate('catalogassistant.deposit.show', ['id' => $id]));
-        }
-
-        if ($failure instanceof UnreadableFileException) {
-            return $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], AnalysisRunner::UNREADABLE_FILE);
-        }
-
-        if ($failure instanceof InvalidSupplierModel) {
-            return $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], 'The supplier model cannot be imported: %reason%', ['%reason%' => $this->feedback->reason($failure->getMessage())]);
-        }
-
-        throw $failure;
+        return $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], 'The supplier model cannot be imported: %reason%', ['%reason%' => $this->feedback->reason($refused->getMessage())]);
     }
 }

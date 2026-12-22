@@ -18,7 +18,7 @@ use CatalogAssistant\Deposit\DepositFolders;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
 
 /**
- * Keeps the column collisions, the repeated references and the lines of labels left out by the last merge of the files of a deposit by a model, in the folder of the deposit in
+ * Keeps the column collisions, the repeated references, the lines of labels left out and the files no file of the model reads, of the last merge of the files of a deposit by a model, in the folder of the deposit in
  * the store (so that they go with the deposit when it is removed; a file kept anywhere else is never written next to),
  * so that a screen can show them without merging again. What is
  * kept is read back only for the same files, as they are now, and the same model: otherwise it describes another merge
@@ -59,8 +59,9 @@ final readonly class CollisionStore
         $collisions = $report->collisions();
         $repeated = $report->repeatedReferences();
         $labelLines = $report->labelLines();
+        $unmatched = $report->unmatchedFiles();
 
-        if ([] === $collisions && [] === $repeated && [] === $labelLines) {
+        if ([] === $collisions && [] === $repeated && [] === $labelLines && [] === $unmatched) {
             if (is_file($file)) {
                 @unlink($file);
             }
@@ -73,7 +74,8 @@ final readonly class CollisionStore
             'collisions' => array_map(static fn (ColumnCollision $collision): array => $collision->toArray(), $collisions),
             'repeatedReferences' => array_map(static fn (RepeatedReferences $references): array => $references->toArray(), $repeated),
             'labelLines' => array_map(static fn (LabelLine $labels): array => $labels->toArray(), $labelLines),
-        ], \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES);
+            'unmatchedFiles' => array_map(static fn (string $name): array => ['file' => $name], $unmatched),
+        ], \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES | \JSON_INVALID_UTF8_SUBSTITUTE);
 
         $temporary = $file.'.'.bin2hex(random_bytes(4)).'.tmp';
 
@@ -121,6 +123,16 @@ final readonly class CollisionStore
             static fn (array $labels): LabelLine => LabelLine::fromArray($labels),
             $this->entries($model, $paths, 'labelLines'),
         ));
+    }
+
+    /**
+     * @param list<string> $paths
+     *
+     * @return list<string> the names of the files the model did not read; same rule as `recall()`
+     */
+    public function recallUnmatchedFiles(SupplierModelDefinition $model, array $paths): array
+    {
+        return array_map(static fn (array $entry): string => (string) ($entry['file'] ?? ''), $this->entries($model, $paths, 'unmatchedFiles'));
     }
 
     /**

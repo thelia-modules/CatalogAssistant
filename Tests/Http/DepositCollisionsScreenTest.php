@@ -37,7 +37,7 @@ final class DepositCollisionsScreenTest extends DepositScreenTestCase
 
         self::assertCount(0, $this->get('/admin/catalog-assistant/deposit/'.$id)->filter('[data-testid="catalog-assistant-deposit-collisions"]'), 'nothing is merged yet');
 
-        $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $this->token()]);
+        $this->simulate($id);
         $page = $this->get('/admin/catalog-assistant/deposit/'.$id);
 
         self::assertCount(1, $page->filter('[data-testid="catalog-assistant-deposit-collisions"]'));
@@ -54,7 +54,7 @@ final class DepositCollisionsScreenTest extends DepositScreenTestCase
         $model = $this->savedModel();
         $id = $this->depositFiles(['acme_tarif_2026.csv' => self::TARIFF, 'acme_caracteristiques_2026.csv' => self::FEATURES_WITHOUT_COLLISION], (string) $model->id);
 
-        $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $this->token()]);
+        $this->simulate($id);
 
         self::assertCount(0, $this->get('/admin/catalog-assistant/deposit/'.$id)->filter('[data-testid="catalog-assistant-deposit-collisions"]'));
     }
@@ -64,7 +64,7 @@ final class DepositCollisionsScreenTest extends DepositScreenTestCase
         $this->loginAs($this->factory->admin());
         $model = $this->savedModel();
         $id = $this->depositFiles(['acme_tarif_2026.csv' => self::TARIFF, 'acme_caracteristiques_2026.csv' => self::FEATURES], (string) $model->id);
-        $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $this->token()]);
+        $this->simulate($id);
 
         DepositTableMap::clearInstancePool();
         $directory = \dirname((new DepositRepository())->find($id)->paths()[0]);
@@ -83,7 +83,7 @@ final class DepositCollisionsScreenTest extends DepositScreenTestCase
         $this->loginAs($this->factory->admin());
         $model = $this->savedModel();
         $id = $this->depositFiles(['acme_tarif_2026.csv' => self::TARIFF, 'acme_caracteristiques_2026.csv' => self::FEATURES], (string) $model->id);
-        $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $this->token()]);
+        $this->simulate($id);
 
         DepositTableMap::clearInstancePool();
         $directory = \dirname((new DepositRepository())->find($id)->paths()[0]);
@@ -104,7 +104,7 @@ final class DepositCollisionsScreenTest extends DepositScreenTestCase
 
         self::assertCount(0, $this->get('/admin/catalog-assistant/deposit/'.$id)->filter('[data-testid="catalog-assistant-deposit-repeated-references"]'), 'nothing is merged yet');
 
-        $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $this->token()]);
+        $this->simulate($id);
         $page = $this->get('/admin/catalog-assistant/deposit/'.$id);
 
         self::assertCount(1, $page->filter('[data-testid="catalog-assistant-deposit-repeated-references"]'));
@@ -121,7 +121,7 @@ final class DepositCollisionsScreenTest extends DepositScreenTestCase
         $this->loginAs($this->factory->admin());
         $model = $this->savedModel();
         $id = $this->depositFiles(['acme_tarif_2026.csv' => self::TARIFF, 'acme_caracteristiques_2026.csv' => self::FEATURES_WITHOUT_COLLISION], (string) $model->id);
-        $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $this->token()]);
+        $this->simulate($id);
 
         self::assertCount(0, $this->get('/admin/catalog-assistant/deposit/'.$id)->filter('[data-testid="catalog-assistant-deposit-repeated-references"]'));
     }
@@ -136,7 +136,7 @@ final class DepositCollisionsScreenTest extends DepositScreenTestCase
 
         self::assertCount(0, $this->get('/admin/catalog-assistant/deposit/'.$id)->filter('[data-testid="catalog-assistant-deposit-label-lines"]'), 'nothing is merged yet');
 
-        $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $this->token()]);
+        $this->simulate($id);
         $lines = $this->get('/admin/catalog-assistant/deposit/'.$id)->filter('[data-testid="catalog-assistant-deposit-label-line"]');
 
         self::assertCount(1, $lines);
@@ -151,8 +151,44 @@ final class DepositCollisionsScreenTest extends DepositScreenTestCase
         $this->loginAs($this->factory->admin());
         $model = $this->savedModel();
         $id = $this->depositFiles(['acme_tarif_2026.csv' => self::TARIFF, 'acme_caracteristiques_2026.csv' => self::FEATURES_WITHOUT_COLLISION], (string) $model->id);
-        $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $this->token()]);
+        $this->simulate($id);
 
         self::assertCount(0, $this->get('/admin/catalog-assistant/deposit/'.$id)->filter('[data-testid="catalog-assistant-deposit-label-lines"]'));
+    }
+
+    public function testTheSimulationPageNamesTheFilesTheModelDoesNotReadAndCountsThoseItDoesNotList(): void
+    {
+        $this->loginAs($this->factory->admin());
+        $model = $this->savedModel();
+        $files = ['acme_tarif_2026.csv' => self::TARIFF, 'acme_caracteristiques_2026.csv' => self::FEATURES_WITHOUT_COLLISION];
+
+        foreach (range(1, 23) as $number) {
+            $files[\sprintf('promo <%02d>.csv', $number)] = "Code;Remise\nA$number;5\n";
+        }
+
+        $id = $this->depositFiles($files, (string) $model->id);
+
+        self::assertCount(0, $this->get('/admin/catalog-assistant/deposit/'.$id)->filter('[data-testid="catalog-assistant-deposit-unmatched-files"]'), 'nothing is merged yet');
+
+        $this->simulate($id);
+        $page = $this->get('/admin/catalog-assistant/deposit/'.$id);
+
+        $block = $page->filter('[data-testid="catalog-assistant-deposit-unmatched-files"]');
+        self::assertCount(1, $block);
+        self::assertStringContainsString('23', $block->text());
+        self::assertCount(20, $page->filter('[data-testid="catalog-assistant-deposit-unmatched-file"]'));
+        self::assertStringContainsString('promo <01>.csv', $block->text());
+        self::assertStringContainsString('3 more', $block->text());
+        self::assertStringNotContainsString('promo <01>', (string) $this->client->getResponse()->getContent(), 'the name is escaped');
+    }
+
+    public function testNoWarningWhenEveryFileIsReadByTheModel(): void
+    {
+        $this->loginAs($this->factory->admin());
+        $model = $this->savedModel();
+        $id = $this->depositFiles(['acme_tarif_2026.csv' => self::TARIFF, 'acme_caracteristiques_2026.csv' => self::FEATURES_WITHOUT_COLLISION], (string) $model->id);
+        $this->simulate($id);
+
+        self::assertCount(0, $this->get('/admin/catalog-assistant/deposit/'.$id)->filter('[data-testid="catalog-assistant-deposit-unmatched-files"]'));
     }
 }

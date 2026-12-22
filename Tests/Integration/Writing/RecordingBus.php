@@ -22,6 +22,9 @@ final class RecordingBus implements MessageBusInterface
     /** @var list<object> */
     public array $messages = [];
 
+    /** Set to handle each message at once, as a shop without a queue does */
+    public ?\Closure $handler = null;
+
     public function __construct(private readonly bool $failing = false)
     {
     }
@@ -33,6 +36,10 @@ final class RecordingBus implements MessageBusInterface
         }
 
         $this->messages[] = $message;
+
+        if (null !== $this->handler) {
+            ($this->handler)($message);
+        }
 
         return new Envelope($message);
     }

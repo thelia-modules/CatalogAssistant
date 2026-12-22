@@ -122,7 +122,7 @@ final readonly class WorkTable
      *
      * @return array{articles: int, withoutRequiredColumn: int}
      */
-    public function export(string $batch, string $path, array $columns, ?string $requiredColumn = null, array $computed = []): array
+    public function export(string $batch, string $path, array $columns, ?string $requiredColumn = null, array $computed = [], ?\Closure $beat = null): array
     {
         if (!@touch($path) || !@chmod($path, 0o600)) {
             throw new \RuntimeException('The work file cannot be created');
@@ -141,6 +141,10 @@ final readonly class WorkTable
             $this->writeLine($handle, $columns);
 
             foreach ($this->articles($batch) as $cells) {
+                if (null !== $beat && 0 === ($articles + $left) % self::EXPORT_CHUNK) {
+                    $beat();
+                }
+
                 if (null !== $requiredColumn && '' === ($cells[$requiredColumn] ?? '')) {
                     ++$left;
 
