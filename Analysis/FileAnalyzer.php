@@ -84,6 +84,7 @@ final readonly class FileAnalyzer
         private StructuredCaller $caller,
         private FileSampler $sampler,
         private AnalysisInterpreter $interpreter,
+        private FileGrouping $grouping = new FileGrouping(),
     ) {
     }
 
@@ -93,16 +94,17 @@ final readonly class FileAnalyzer
      *
      * @throws AiCallFailed
      * @throws \CsvImporter\Reader\UnreadableFileException
-     * @throws \InvalidArgumentException                   no file, or too many
+     * @throws TooManyFileKinds                            more files than are described one by one, of more natures than that
+     * @throws \InvalidArgumentException                   no file
      */
     public function analyse(string $modelName, array $files, ShopSnapshot $shop, string $locale, float $threshold = 0.8, array $exclusions = [], ?string $reasonLocale = null): FileAnalysis
     {
-        if ([] === $files || \count($files) > AnalysisBounds::MAXIMUM_FILES) {
-            throw new \InvalidArgumentException(\sprintf('A deposit holds 1 to %d files.', AnalysisBounds::MAXIMUM_FILES));
+        if ([] === $files) {
+            throw new \InvalidArgumentException('A deposit holds at least one file.');
         }
 
         $files = array_values($files);
-        $samples = array_map($this->sampleOf(...), $files);
+        $samples = \count($files) > AnalysisBounds::MAXIMUM_FILES ? $this->samplesByKind($files) : array_map($this->sampleOf(...), $files);
         $index = new ShopIndex($shop, $exclusions);
 
         $contents = [];
@@ -119,7 +121,7 @@ final readonly class FileAnalyzer
             new StructuredCall(
                 self::USAGE,
                 self::SYSTEM,
-                \sprintf('Analyse the %d supplier file(s) of the documents. Write every reason in the language %s.', \count($files), LanguageName::of($reasonLocale ?? $locale)),
+                \sprintf('Analyse the %d supplier file(s) of the documents. Write every reason in the language %s.', \count($samples), LanguageName::of($reasonLocale ?? $locale)),
                 array_values(array_filter($contents, static fn (?UntrustedContent $content): bool => null !== $content)),
                 AnalysisSchemas::fileAnalysis(),
                 AnalysisBounds::ANALYSIS_OUTPUT_TOKENS,
@@ -134,6 +136,52 @@ final readonly class FileAnalyzer
         \assert($interpretation instanceof Interpretation && null !== $interpretation->skeleton && null !== $interpretation->candidate);
 
         return new FileAnalysis($interpretation->skeleton, $interpretation->candidate, $interpretation->proposals, $result->cost, $result->attempts, $result->logIds);
+    }
+
+    /**
+     * One sample for each group of files of the same nature (see FileGrouping). The headers alone are read to group,
+     * so that a deposit of too many natures is refused before anything else.
+     *
+     * @param list<DepositInput> $files
+     *
+     * @return list<FileSample>
+     *
+     * @throws TooManyFileKinds
+     */
+    private function samplesByKind(array $files): array
+    {
+        $groups = $this->grouping->group(array_map(function (DepositInput $input): array {
+            $read = $this->sampler->readHeaders($input, null, false);
+
+            return ['name' => $input->name, 'headers' => $read['headers'], 'headerLines' => $read['headerLines']];
+        }, $files));
+
+        if (\count($groups) > AnalysisBounds::MAXIMUM_FILES) {
+            throw new TooManyFileKinds(\count($groups), AnalysisBounds::MAXIMUM_FILES);
+        }
+
+        return array_map(function (array $positions) use ($files): FileSample {
+            if (1 === \count($positions)) {
+                return $this->sampleOf($files[$positions[0]]);
+            }
+
+            $oneLine = new SampleGroup(\count($positions));
+            $twoLines = new SampleGroup(\count($positions));
+            $readBothWays = 0;
+
+            foreach ($positions as $position) {
+                $sample = $this->sampleOf($files[$position]);
+                $oneLine->add($sample);
+
+                if (null !== $sample->twoLineReading) {
+                    $twoLines->add($sample->twoLineReading);
+                    ++$readBothWays;
+                }
+            }
+
+            // The second reading is offered only when it holds for every file of the group.
+            return $readBothWays === \count($positions) ? $oneLine->sample()->withTwoLineReading($twoLines->sample()) : $oneLine->sample();
+        }, $groups);
     }
 
     /**

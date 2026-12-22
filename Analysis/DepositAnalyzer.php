@@ -72,7 +72,7 @@ final readonly class DepositAnalyzer
             return $this->resolveNewValues($best->modelId, $files, $locale, $reasonLocale);
         }
 
-        $open = $this->series->openIdOfProposedHeaders(array_map(static fn (DepositFile $file): array => $file->headers, $descriptions));
+        $open = $this->series->openIdOfProposedFiles($descriptions);
 
         if (null !== $open) {
             $proposed = $this->series->find($open)?->proposedModel;
@@ -124,7 +124,7 @@ final readonly class DepositAnalyzer
             return [$updated, [] === $arranged['questions'] ? null : $this->series->create($model->name, $locale, $modelId, null, $arranged['questions'])];
         });
 
-        return new AnalysisOutcome(OutcomeStatus::Recognized, $updated, $seriesId, [], $resolution->cost, $resolution->requests, \count($arranged['overflow']) + \count($resolution->applied), $resolution->deferredReferences, $resolution->deferredValues);
+        return new AnalysisOutcome(OutcomeStatus::Recognized, $updated, $seriesId, [], $resolution->cost, $resolution->requests, \count($arranged['overflow']) + \count($resolution->applied), $resolution->deferredReferences, $resolution->deferredValues, Creations::of($arranged['overflow']));
     }
 
     /**
@@ -146,7 +146,7 @@ final readonly class DepositAnalyzer
 
         $seriesId = $this->series->create($modelName, $locale, null, $base, $arranged['questions'], $marks);
 
-        return new AnalysisOutcome(OutcomeStatus::Analysed, $base, $seriesId, [], bcadd($analysis->cost, $resolution->cost, 6), $analysis->attempts + $resolution->requests, \count($arranged['overflow']) + \count($resolution->applied), $resolution->deferredReferences, $resolution->deferredValues);
+        return new AnalysisOutcome(OutcomeStatus::Analysed, $base, $seriesId, [], bcadd($analysis->cost, $resolution->cost, 6), $analysis->attempts + $resolution->requests, \count($arranged['overflow']) + \count($resolution->applied), $resolution->deferredReferences, $resolution->deferredValues, Creations::of($arranged['overflow']));
     }
 
     /**

@@ -177,6 +177,8 @@
         .ca-panel { position: sticky; top: 1rem; }
     </style>
 
+    {{ include('CatalogAssistant/series/_creations.html.twig') }}
+
     <div class="row g-4 align-items-start" data-controller="catalog-assistant-series-thread">
         <div class="col-12 col-xl-8">
             <section class="card" aria-label="{{ 'Conversation with the assistant'|trans({}, domain) }}" data-testid="catalog-assistant-series-thread">
@@ -186,7 +188,7 @@
                         <div class="ca-bubble">
                             <div class="small text-body-secondary mb-1">{{ 'Catalog assistant'|trans({}, domain) }}</div>
                             {% if progress.files is not null and progress.files > 0 %}<span data-testid="catalog-assistant-series-opening-files">{{ 'I read %count% file(s) of the deposit.'|trans({'%count%': progress.files}, domain) }}</span>{% endif %}
-                            {% if progress.applied_without_question is not null %}<span data-testid="catalog-assistant-series-opening-applied">{{ 'I applied %count% proposal(s) without asking: I was sure of them.'|trans({'%count%': progress.applied_without_question}, domain) }}</span>{% endif %}
+                            {% if progress.applied_without_question is not null %}<span data-testid="catalog-assistant-series-opening-applied">{{ 'I applied %count% proposal(s) without asking.'|trans({'%count%': progress.applied_without_question}, domain) }}</span>{% endif %}
                             {% if progress.total > 0 %}
                                 <span data-testid="catalog-assistant-series-opening-questions">{{ '%count% question(s) are left for you.'|trans({'%count%': progress.total}, domain) }}</span>
                                 {% if progress.creations > 0 %}<span data-testid="catalog-assistant-series-opening-creations">{{ 'The ones that create something in your shop come first.'|trans({}, domain) }}</span>{% endif %}

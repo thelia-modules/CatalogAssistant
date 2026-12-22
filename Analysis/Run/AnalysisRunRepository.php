@@ -231,6 +231,24 @@ final readonly class AnalysisRunRepository
     }
 
     /**
+     * What each analysis that gave this series came back with, the oldest first.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function outcomesOfSeries(int $seriesId): array
+    {
+        $outcomes = [];
+
+        foreach (AnalysisRunQuery::create()->filterBySeriesId($seriesId)->orderById()->find() as $run) {
+            if (null !== $run->getOutcome()) {
+                $outcomes[] = json_decode($run->getOutcome(), true, 16, \JSON_THROW_ON_ERROR);
+            }
+        }
+
+        return $outcomes;
+    }
+
+    /**
      * The deposit a series of questions was asked about: the one of the last run that made the series.
      */
     public function depositIdOfSeries(int $seriesId): ?int

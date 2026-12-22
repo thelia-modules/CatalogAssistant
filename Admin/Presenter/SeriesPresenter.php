@@ -64,6 +64,7 @@ final readonly class SeriesPresenter
         private FieldLabel $fieldLabels,
         private TranslatorInterface $translator,
         private ProposalSentence $sentences,
+        private CreationsPresenter $creations,
         private PurchasePrice $prices = new PurchasePrice(),
     ) {
     }
@@ -100,6 +101,7 @@ final readonly class SeriesPresenter
             'model_id' => $series->supplierModelId,
             'deposit' => $deposit,
             'columns' => $this->columns($model, $deposit, $series->openQuestions()),
+            'creations' => $this->creations->ofSeries($seriesId),
             'open_questions' => $open,
             'answered_questions' => $answered,
             'current_question' => $open[0] ?? null,

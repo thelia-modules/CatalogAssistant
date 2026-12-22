@@ -18,6 +18,7 @@ use CatalogAssistant\Profile\ProfileGenerator;
 use CatalogAssistant\Profile\ProfileProblem;
 use CatalogAssistant\Profile\PurchasePrice;
 use CatalogAssistant\Profile\WeightUnit;
+use CatalogAssistant\Recognition\HeaderNormalizer;
 use CatalogAssistant\Supplier\FileDefinition;
 use CatalogAssistant\Supplier\FileLayout;
 use CatalogAssistant\Supplier\InvalidSupplierModel;
@@ -172,8 +173,8 @@ final readonly class AnalysisInterpreter
                 continue;
             }
 
-            if (!\in_array($key, $sample->headers, true)) {
-                $errors[] = $at.': "key" is not a header of the file';
+            if (!\in_array($key, $sample->commonHeaders(), true)) {
+                $errors[] = $at.($sample->fileNames ? ': "key" is not a header every file of the group holds' : ': "key" is not a header of the file');
 
                 continue;
             }
@@ -183,7 +184,7 @@ final readonly class AnalysisInterpreter
             $keep = $file['keep'] ?? null;
 
             if (FileLayout::Long === $layout) {
-                if (!\is_string($nameColumn) || !\in_array($nameColumn, $sample->headers, true) || !\is_string($valueColumn) || !\in_array($valueColumn, $sample->headers, true)) {
+                if (!\is_string($nameColumn) || !\in_array($nameColumn, $sample->commonHeaders(), true) || !\is_string($valueColumn) || !\in_array($valueColumn, $sample->commonHeaders(), true)) {
                     $errors[] = $at.': a file in long layout needs "nameColumn" and "valueColumn" that are headers of the file';
 
                     continue;
@@ -208,7 +209,7 @@ final readonly class AnalysisInterpreter
                 $nameColumn = $valueColumn = $keep = null;
             }
 
-            $names[] = $sample->name;
+            $names[] = $sample->names();
             $built[] = [
                 'sample' => $sample,
                 'role' => $role,
@@ -225,12 +226,18 @@ final readonly class AnalysisInterpreter
             return [];
         }
 
-        $patterns = \count($built) > 1 ? DepositFiles::patternsFor($names) : [null];
+        $grouped = [] !== array_filter($names, static fn (array $files): bool => \count($files) > 1);
+        $patterns = match (true) {
+            $grouped => DepositFiles::patternsForGroups($names),
+            \count($built) > 1 => DepositFiles::patternsFor(array_column($names, 0)),
+            default => [null],
+        };
         $result = [];
 
         foreach ($built as $position => $file) {
             try {
-                $definition = new FileDefinition($file['role'], $file['layout'], $file['key'], $patterns[$position], null, $file['nameColumn'], $file['valueColumn'], $file['keep'], $file['headerLines']);
+                $seenColumns = \count($names[$position]) > 1 ? (new HeaderNormalizer())->normalizeAll($file['sample']->headers) : null;
+                $definition = new FileDefinition($file['role'], $file['layout'], $file['key'], $patterns[$position], null, $file['nameColumn'], $file['valueColumn'], $file['keep'], $file['headerLines'], $seenColumns);
             } catch (InvalidSupplierModel $invalid) {
                 $errors[] = \sprintf('files[%d]: %s', $position, $invalid->getMessage());
 
@@ -789,7 +796,8 @@ final readonly class AnalysisInterpreter
         return SupplierModelDefinition::fromArray([
             'name' => $name,
             'version' => 1,
-            'recognition' => ['headers' => $main->headers],
+            // A group is recognised by what all of its files hold: which of them come next time is not known.
+            'recognition' => ['headers' => $main->commonHeaders()],
             'joinKey' => $joinKey,
             'decimalSeparator' => $decimal,
             'files' => array_map(static fn (FileDefinition $definition): array => $definition->toArray(), $definitions),

@@ -26,6 +26,9 @@ final readonly class SupplierRecognizer
     public const DEFAULT_THRESHOLD = 0.8;
     public const AMBIGUITY_GAP = 0.05;
 
+    /** Between the patterns of a definition that stands for a group of files: no file name holds it. */
+    public const PATTERN_SEPARATOR = '/';
+
     public function __construct(private HeaderNormalizer $normalizer = new HeaderNormalizer())
     {
     }
@@ -87,16 +90,74 @@ final readonly class SupplierRecognizer
             return [] === $model->filePatterns() ? null : 1.0;
         }
 
+        if ($this->standsForAGroup($model)) {
+            return $this->scoreOfTheGroup($model, $files);
+        }
+
         $best = 0.0;
 
-        $twoLines = 2 === ($model->files[0]->headerLines ?? 1);
-
         foreach ($files as $file) {
-            $headers = $twoLines && null !== $file->twoLineHeaders ? $file->twoLineHeaders : $file->headers;
-            $best = max($best, $this->similarity($model->headers, $this->normalizer->normalizeAll($headers)));
+            $best = max($best, $this->similarity($model->headers, $this->headersOf($model, $file)));
         }
 
         return $best;
+    }
+
+    /**
+     * Whether the main file of the model stands for a group of files, one per family of products for instance.
+     */
+    public function standsForAGroup(SupplierModelDefinition $model): bool
+    {
+        return null !== ($model->files[0]->seenColumns ?? null);
+    }
+
+    /**
+     * Whether the files would be recognised as the group the main definition of the model stands for. False for a
+     * model whose main definition is not a group.
+     *
+     * @param list<DepositFile> $files
+     */
+    public function holdsTheGroup(SupplierModelDefinition $model, array $files, float $threshold = self::DEFAULT_THRESHOLD): bool
+    {
+        return $this->standsForAGroup($model) && ($this->scoreOf($model, $files) ?? 0.0) >= $threshold;
+    }
+
+    /**
+     * The columns every file of a group holds are too few to tell a supplier: any file of another one may hold them.
+     * So each file the pattern takes is also compared with the columns the group was seen with, and scores the lower
+     * of the share of the common columns it holds and the share of its own columns the group knows. The mean over the
+     * files lets one family drop a column, or bring new ones, without losing the whole deposit.
+     *
+     * @param list<DepositFile> $files
+     */
+    private function scoreOfTheGroup(SupplierModelDefinition $model, array $files): float
+    {
+        $main = $model->files[0];
+        $scores = [];
+
+        foreach ($files as $file) {
+            if (null !== $main->pattern && !self::matches($main->pattern, $file->name)) {
+                continue;
+            }
+
+            $headers = $this->headersOf($model, $file);
+            $scores[] = [] === $headers ? 0.0 : min(
+                \count(array_intersect($model->headers, $headers)) / \count($model->headers),
+                \count(array_intersect($headers, $main->seenColumns ?? [])) / \count($headers),
+            );
+        }
+
+        return [] === $scores ? 0.0 : array_sum($scores) / \count($scores);
+    }
+
+    /**
+     * @return list<string> the normalised headers of a file, read with as many header lines as the main file of the model
+     */
+    private function headersOf(SupplierModelDefinition $model, DepositFile $file): array
+    {
+        $twoLines = 2 === ($model->files[0]->headerLines ?? 1);
+
+        return $this->normalizer->normalizeAll($twoLines && null !== $file->twoLineHeaders ? $file->twoLineHeaders : $file->headers);
     }
 
     /**
@@ -115,6 +176,14 @@ final readonly class SupplierRecognizer
 
     public static function matches(string $pattern, string $fileName): bool
     {
-        return fnmatch(mb_strtolower($pattern), mb_strtolower(basename(str_replace('\\', '/', $fileName))));
+        $name = mb_strtolower(basename(str_replace('\\', '/', $fileName)));
+
+        foreach (explode(self::PATTERN_SEPARATOR, mb_strtolower($pattern)) as $alternative) {
+            if ('' !== $alternative && fnmatch($alternative, $name)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

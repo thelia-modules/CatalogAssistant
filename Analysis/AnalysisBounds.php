@@ -34,7 +34,12 @@ final class AnalysisBounds
     public const DISTINCT_VALUE_CHARACTERS = 80;
     public const DISTINCT_CHARACTERS_PER_FILE = 40000;
 
+    /** Files described to the AI, or groups of files of the same nature when the deposit holds more files. */
     public const MAXIMUM_FILES = 8;
+
+    /** Characters of the headers, and of the file names, sent for a group of files. */
+    public const HEADER_CHARACTERS_PER_GROUP = 24000;
+    public const FILE_NAME_CHARACTERS_PER_GROUP = 2000;
 
     /** Entries of the shop sent as the referential. */
     public const REFERENTIAL_CATEGORIES = 400;

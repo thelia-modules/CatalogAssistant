@@ -29,6 +29,8 @@ final readonly class FileSample
      * @param array<string, array{values: array<string, int>, complete: bool}> $distinct       by header: value => number of rows; complete is false when the column holds more distinct values than are tracked
      * @param self|null                                                        $twoLineReading the same file read with a header of two lines, offered when the first two lines may be one header
      * @param int                                                              $headerLines    the lines the headers were read from
+     * @param list<string>                                                     $fileNames      the files this sample stands for when it stands for a group (see SampleGroup), empty for one file
+     * @param list<string>                                                     $shared         the headers every file of the group holds, empty for one file
      */
     public function __construct(
         public string $name,
@@ -39,12 +41,32 @@ final readonly class FileSample
         public array $distinct,
         public ?self $twoLineReading = null,
         public int $headerLines = 1,
+        public array $fileNames = [],
+        private array $shared = [],
     ) {
     }
 
     public function withTwoLineReading(self $reading): self
     {
-        return new self($this->name, $this->headers, $this->rowCount, $this->unreadableRows, $this->rows, $this->distinct, $reading, $this->headerLines);
+        return new self($this->name, $this->headers, $this->rowCount, $this->unreadableRows, $this->rows, $this->distinct, $reading, $this->headerLines, $this->fileNames, $this->shared);
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function names(): array
+    {
+        return [] === $this->fileNames ? [$this->name] : $this->fileNames;
+    }
+
+    /**
+     * The headers every file behind this sample holds: a key column must be one of them.
+     *
+     * @return list<string>
+     */
+    public function commonHeaders(): array
+    {
+        return [] === $this->fileNames ? $this->headers : $this->shared;
     }
 
     /**
@@ -64,16 +86,22 @@ final readonly class FileSample
      */
     public function render(int $index): string
     {
+        $group = [] !== $this->fileNames;
         $lines = [
             \sprintf('File %d: %s', $index, $this->name),
             \sprintf('Rows: %d', $this->rowCount),
-            'Headers: '.implode(' | ', $this->headers),
+            'Headers: '.($group ? self::listed($this->headers, ' | ', AnalysisBounds::HEADER_CHARACTERS_PER_GROUP) : implode(' | ', $this->headers)),
         ];
+
+        if ($group) {
+            array_splice($lines, 1, 0, [\sprintf('This entry stands for %d files of the same nature, described once: %s', \count($this->fileNames), self::listed($this->fileNames, ', ', AnalysisBounds::FILE_NAME_CHARACTERS_PER_GROUP))]);
+            $lines[] = 'Headers every one of these files holds (the key, and in long layout the name and value columns, are among them): '.self::listed($this->shared, ' | ', AnalysisBounds::HEADER_CHARACTERS_PER_GROUP);
+        }
 
         if (2 === $this->headerLines) {
             $lines[] = 'The header of this file spans its first two lines: a line of groups, then the line of the columns. Each header is the group, a space, then the column.';
         } elseif (null !== $this->twoLineReading) {
-            $lines[] = 'If the first two lines of this file are one header (a line of groups over the line of the columns), the headers are: '.implode(' | ', $this->twoLineReading->headers);
+            $lines[] = 'If the first two lines of this file are one header (a line of groups over the line of the columns), the headers are: '.($group ? self::listed($this->twoLineReading->headers, ' | ', AnalysisBounds::HEADER_CHARACTERS_PER_GROUP) : implode(' | ', $this->twoLineReading->headers));
         }
 
         $lines[] = 'Columns with few distinct values (value x number of rows):';
@@ -123,5 +151,25 @@ final readonly class FileSample
         }
 
         return implode("\n", [...$lines, ...$kept]);
+    }
+
+    /**
+     * @param list<string> $items
+     */
+    private static function listed(array $items, string $separator, int $budget): string
+    {
+        $kept = [];
+
+        foreach ($items as $item) {
+            $budget -= mb_strlen($item) + mb_strlen($separator);
+
+            if ($budget < 0) {
+                return implode($separator, $kept).\sprintf('%s(and %d more)', $separator, \count($items) - \count($kept));
+            }
+
+            $kept[] = $item;
+        }
+
+        return implode($separator, $kept);
     }
 }
