@@ -153,6 +153,26 @@ final class WritingRunTest extends IntegrationTestCase
         self::assertSame('Written title '.$ids['E'], $this->titleOf($ids['E']));
     }
 
+    public function testASheetWrittenAfterAFailedWritingLosesTheReasonOfTheFailure(): void
+    {
+        $model = $this->supplierModel();
+        $a = $this->importRow('A', ['Désignation' => 'Source A', 'Taille' => 'M']);
+        $launcher = $this->launcher(new RecordingBus());
+        $first = $launcher->launch($model->id)->progress->runId;
+        $unusable = ScriptedGateway::structured(['sheets' => []]);
+        $this->runner(new ScriptedGateway([$unusable, $unusable]))->run($first);
+        $states = new SheetStateRepository();
+
+        self::assertSame(SheetStatus::ToReview, $states->statusOf($a));
+        self::assertArrayHasKey('writing', $states->reasonsOf($a));
+
+        $second = $launcher->launch($model->id)->progress->runId;
+        $this->runner(new ScriptedGateway([$this->answer([$a])]))->run($second);
+
+        self::assertSame(SheetStatus::Imported, $states->statusOf($a));
+        self::assertSame([], $states->reasonsOf($a));
+    }
+
     public function testATickedLanguageAddsTranslationRequestsAndTheSheetsAreReadableInIt(): void
     {
         $model = $this->supplierModel();

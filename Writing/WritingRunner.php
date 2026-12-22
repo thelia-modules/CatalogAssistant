@@ -132,7 +132,7 @@ final readonly class WritingRunner
                 $lacking = array_filter($extraLocales, fn (string $locale): bool => [] !== $this->sheets->missingTexts($item->getProductId(), $locale));
 
                 if ([] === $lacking) {
-                    $this->runs->finish($run, $item);
+                    $this->finish($run, $item, $model);
 
                     continue;
                 }
@@ -159,7 +159,7 @@ final readonly class WritingRunner
         $this->runs->beat($run);
 
         foreach ($live as $productId => $item) {
-            $this->runs->finish($run, $item);
+            $this->finish($run, $item, $model);
             $this->sheets->markWritten($productId, $fingerprints[$productId]);
         }
     }
@@ -403,6 +403,22 @@ final readonly class WritingRunner
         }
 
         $this->flag($item->getProductId(), $model, $reasons);
+    }
+
+    /**
+     * The sheet is written: the reason an earlier writing failed no longer holds.
+     */
+    private function finish(WritingRun $run, WritingItem $item, SupplierModelDefinition $model): void
+    {
+        $this->runs->finish($run, $item);
+        $reasons = $this->states->reasonsOf($item->getProductId());
+
+        if (!isset($reasons['writing']) || SheetStatus::ToReview !== $this->states->statusOf($item->getProductId())) {
+            return;
+        }
+
+        unset($reasons['writing']);
+        $this->states->set($item->getProductId(), [] === $reasons ? SheetStatus::Imported : SheetStatus::ToReview, [] === $reasons ? null : $reasons, $model->id);
     }
 
     private function review(WritingRun $run, WritingItem $item, SupplierModelDefinition $model, string $reason): void
