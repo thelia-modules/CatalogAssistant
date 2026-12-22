@@ -23,6 +23,7 @@ use CatalogAssistant\Model\DepositQuery;
 use CatalogAssistant\Model\Map\AnalysisRunTableMap;
 use CatalogAssistant\Supplier\SupplierModelRepository;
 use CatalogAssistant\Tests\Ai\ScriptedGateway;
+use CatalogAssistant\Tests\Ai\SpendingGateway;
 use CsvImporter\Image\ImagePass;
 use CsvImporter\Job\ImportJobRepository;
 use CsvImporter\Model\CsvImporterJobQuery;
@@ -287,6 +288,24 @@ final class DepositScreensTest extends DepositScreenTestCase
         self::assertSame('queued', $page->filter('[data-testid="catalog-assistant-deposit-analysis-status"]')->attr('data-status'));
         self::assertSame(2, \count($this->bus->messages));
         self::assertSame(1, AnalysisRunQuery::create()->count());
+    }
+
+    public function testAnAnalysisPastTheCeilingOfTheModuleSendsNothingAndSaysWhatToDo(): void
+    {
+        $this->loginAs($this->factory->admin());
+        $this->createTheShop();
+        $id = $this->depositFiles(['tarif.csv' => self::UNKNOWN]);
+        SpendingGateway::spend('2');
+        $script = new ScriptedGateway([]);
+        $this->gateway->script = $script;
+
+        $this->post('/admin/catalog-assistant/deposit/'.$id.'/analyse', ['_token' => $this->token()]);
+        $this->runQueuedAnalysis();
+        $page = $this->get('/admin/catalog-assistant/deposit/'.$id);
+
+        self::assertStringContainsString('Raise it in the settings of the module', $page->filter('[data-testid="catalog-assistant-deposit-analysis-error"]')->text());
+        self::assertCount(1, $page->filter('[data-testid="catalog-assistant-deposit-retry-later"]'));
+        self::assertSame([], $script->requests);
     }
 
     public function testARunWhoseWorkerWasLostCanBeStartedAgain(): void

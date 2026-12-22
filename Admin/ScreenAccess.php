@@ -52,6 +52,14 @@ final readonly class ScreenAccess
         return $this->securityContext->isGranted([self::ADMIN_ROLE], [CatalogAssistantResources::PUBLISH], [], [AccessManager::UPDATE]);
     }
 
+    /**
+     * Deleting a withdrawn product is deleting a product of the shop: the right is the one of the catalog.
+     */
+    public function canDeleteProducts(): bool
+    {
+        return $this->securityContext->isGranted([self::ADMIN_ROLE], [AdminResources::PRODUCT], [], [AccessManager::DELETE]);
+    }
+
     public function check(string $access): ?Response
     {
         if ($this->can($access)) {
@@ -68,6 +76,15 @@ final readonly class ScreenAccess
         }
 
         return $this->refusal(CatalogAssistantResources::PUBLISH, AccessManager::UPDATE, \sprintf('User is not granted for the resource %s with the access %s', CatalogAssistantResources::PUBLISH, AccessManager::UPDATE));
+    }
+
+    public function checkDeleteProducts(): ?Response
+    {
+        if ($this->canDeleteProducts()) {
+            return null;
+        }
+
+        return $this->refusal(AdminResources::PRODUCT, AccessManager::DELETE, \sprintf('User is not granted for the resource %s with the access %s', AdminResources::PRODUCT, AccessManager::DELETE));
     }
 
     public function adminId(): ?int

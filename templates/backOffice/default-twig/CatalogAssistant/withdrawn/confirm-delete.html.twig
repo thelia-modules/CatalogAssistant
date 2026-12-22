@@ -1,0 +1,45 @@
+{% extends '@BackOfficeDefaultTwig/base.html.twig' %}
+{% set domain = 'catalogassistant.bo.default-twig' %}
+
+{% block title %}{{ 'Confirm the deletion'|trans({}, domain) }} - {{ model.name }}{% endblock %}
+{% block body_testid %}catalog-assistant-withdrawn-confirm{% endblock %}
+
+{% block breadcrumb %}
+    <nav aria-label="breadcrumb" class="mb-3">
+        <ol class="breadcrumb">
+            <li class="breadcrumb-item"><a href="{{ path('admin.home') }}">{{ 'Home'|trans }}</a></li>
+            <li class="breadcrumb-item"><a href="{{ path('admin.tools.index') }}">{{ 'Tools'|trans }}</a></li>
+            <li class="breadcrumb-item"><a href="{{ path('catalogassistant.index') }}">{{ 'Catalog assistant'|trans({}, domain) }}</a></li>
+            <li class="breadcrumb-item text-break">{{ model.name }}</li>
+            <li class="breadcrumb-item"><a href="{{ path('catalogassistant.withdrawn', {id: model.id}) }}">{{ 'Withdrawn products'|trans({}, domain) }}</a></li>
+            <li class="breadcrumb-item active" aria-current="page">{{ 'Confirm the deletion'|trans({}, domain) }}</li>
+        </ol>
+    </nav>
+{% endblock %}
+
+{% block content %}
+    <div class="container-fluid" data-testid="catalog-assistant-withdrawn-confirm-page">
+        <h1 class="h3 mb-3">{{ 'Confirm the deletion'|trans({}, domain) }}</h1>
+
+        <div class="card">
+            <div class="card-body">
+                <div class="alert alert-danger" role="alert" data-testid="catalog-assistant-withdrawn-confirm-count" data-count="{{ count }}">
+                    {{ 'Delete %count% products for good, with their variants, prices, stocks, images and texts. This cannot be undone.'|trans({'%count%': count}, domain) }}
+                </div>
+                {% if kept > 0 %}
+                    <div class="alert alert-warning">{{ '%count% of the products ticked are no longer withdrawn: they are kept.'|trans({'%count%': kept}, domain) }}</div>
+                {% endif %}
+
+                <form method="post" action="{{ path('catalogassistant.withdrawn.delete', {id: model.id}) }}" class="d-flex flex-wrap gap-2" data-testid="catalog-assistant-withdrawn-confirm-form">
+                    <input type="hidden" name="_token" value="{{ assignToken() }}">
+                    <input type="hidden" name="confirm" value="1">
+                    {% for product_id in product_ids %}<input type="hidden" name="product_ids[]" value="{{ product_id }}">{% endfor %}
+                    <button type="submit" class="btn btn-danger" data-testid="catalog-assistant-withdrawn-confirm-submit">
+                        <i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ 'Delete for good'|trans({}, domain) }}
+                    </button>
+                    <a class="btn btn-outline-secondary" href="{{ path('catalogassistant.withdrawn', {id: model.id}) }}" data-testid="catalog-assistant-withdrawn-confirm-cancel">{{ 'Cancel'|trans({}, domain) }}</a>
+                </form>
+            </div>
+        </div>
+    </div>
+{% endblock %}

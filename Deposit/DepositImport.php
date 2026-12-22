@@ -14,6 +14,10 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Deposit;
 
+use CatalogAssistant\Absence\AbsentProducts;
+use CatalogAssistant\Absence\FileListRepository;
+use CatalogAssistant\Absence\FileReferenceCollector;
+use CatalogAssistant\Absence\SupplierImports;
 use CatalogAssistant\Import\ImportLauncher;
 use CatalogAssistant\Merge\BuiltDeposit;
 use CatalogAssistant\Merge\CollisionStore;
@@ -51,6 +55,10 @@ final readonly class DepositImport
         private WorkFileBuilder $builder,
         private ImportLauncher $launcher,
         private ImportJobRepository $jobs,
+        private FileReferenceCollector $references,
+        private FileListRepository $lists,
+        private AbsentProducts $absent,
+        private SupplierImports $supplierImports,
         private ?CollisionStore $collisions = null,
     ) {
     }
@@ -70,8 +78,37 @@ final readonly class DepositImport
     public function assertCanImport(Deposit $deposit): void
     {
         $this->modelOf($deposit);
-        $this->simulationOf($deposit);
+        $simulation = $this->simulationOf($deposit);
         $this->assertNotImported($deposit);
+        $this->assertNoImportSince($deposit, $simulation, $deposit->importJobId);
+    }
+
+    /**
+     * Taking products offline was agreed to with a number on the page: never more than it.
+     *
+     * @param int|null $announced the number of absent products the page showed, null when the request says none
+     *
+     * @throws DepositRefused
+     */
+    public function assertNoMoreAbsentThanAnnounced(Deposit $deposit, ?int $announced): void
+    {
+        $list = $this->lists->shownBy($deposit);
+
+        if (null === $announced || null === $list || $this->absent->count($list->id, (int) $deposit->supplierModelId) > $announced) {
+            throw new DepositRefused('The number of absent products is no longer the one shown: simulate again');
+        }
+    }
+
+    /**
+     * The failed import of this deposit read the files of its simulation: it does not make them out of date.
+     *
+     * @throws DepositRefused
+     */
+    private function assertNoImportSince(Deposit $deposit, CsvImporterJob $simulation, ?int $ownFailedJobId): void
+    {
+        if ($this->supplierImports->askedAfter($simulation, (int) $deposit->supplierModelId, $ownFailedJobId)) {
+            throw new DepositRefused('Another import of this supplier was made since the simulation: simulate again');
+        }
     }
 
     /**
@@ -87,7 +124,7 @@ final readonly class DepositImport
         $model = $this->modelOf($deposit);
         $fingerprint = $this->fingerprint($deposit, $model, $beat);
 
-        return $this->launch($this->merge($deposit, $model, $beat), $model, true, $adminId, $beat, function (CsvImporterJob $job) use ($deposit, $fingerprint): void {
+        return $this->launch($deposit, $this->merge($deposit, $model, $beat), $model, true, $adminId, $beat, function (CsvImporterJob $job) use ($deposit, $fingerprint): void {
             $this->deposits->recordSimulation($deposit->id, (int) $job->getId(), $fingerprint, new \DateTimeImmutable());
         });
     }
@@ -96,21 +133,24 @@ final readonly class DepositImport
      * The deposit was claimed by the request that asked for the import.
      *
      * @param \Closure(bool=): void $beat
+     * @param int|null              $previousImportJobId the job of the import of this deposit that failed before
+     * @param bool                  $withdrawAbsent      what the merchant ticked: whether the products the files no longer hold go offline
+     * @param int|null              $announcedAbsent     the number of them the merchant was shown
      *
      * @return array{job: CsvImporterJob, started: bool}
      *
      * @throws DepositRefused
      * @throws InvalidSupplierModel
      */
-    public function import(Deposit $deposit, ?int $adminId, \Closure $beat): array
+    public function import(Deposit $deposit, ?int $adminId, \Closure $beat, ?int $previousImportJobId = null, bool $withdrawAbsent = false, ?int $announcedAbsent = null): array
     {
         $model = $this->modelOf($deposit);
-        $this->assertUnchangedSinceSimulation($deposit, $model, $beat);
+        $this->assertUnchangedSinceSimulation($deposit, $model, $beat, $previousImportJobId, $withdrawAbsent);
 
         // A worker stopped while the job is handed over leaves a deposit that knows it: it is never imported twice
-        return $this->launch($this->merge($deposit, $model, $beat), $model, false, $adminId, $beat, function (CsvImporterJob $job) use ($deposit): void {
+        return $this->launch($deposit, $this->merge($deposit, $model, $beat), $model, false, $adminId, $beat, function (CsvImporterJob $job) use ($deposit): void {
             $this->deposits->recordImport($deposit->id, (int) $job->getId());
-        });
+        }, $withdrawAbsent, $announcedAbsent);
     }
 
     /**
@@ -156,17 +196,36 @@ final readonly class DepositImport
      *
      * @throws DepositRefused
      */
-    private function assertUnchangedSinceSimulation(Deposit $deposit, SupplierModelDefinition $model, \Closure $beat): void
+    private function assertUnchangedSinceSimulation(Deposit $deposit, SupplierModelDefinition $model, \Closure $beat, ?int $previousImportJobId, bool $withdrawAbsent): void
     {
         $simulation = $this->simulationOf($deposit);
+        $this->assertNoImportSince($deposit, $simulation, $previousImportJobId);
 
         if (!hash_equals((string) $deposit->simulationFingerprint, $this->fingerprint($deposit, $model, $beat))) {
             throw new DepositRefused('The files or the supplier model changed since the simulation: simulate again');
         }
 
-        if (!$this->jobs->writesAnything($simulation)) {
+        if (!$this->jobs->writesAnything($simulation) && !$this->changesTheProductsOfTheSupplier($deposit, (int) $model->id, $withdrawAbsent)) {
             throw new DepositRefused('The simulation creates and updates nothing: there is nothing to import');
         }
+    }
+
+    /**
+     * An import whose lines change nothing is still one that takes products offline, or brings withdrawn ones back.
+     */
+    private function changesTheProductsOfTheSupplier(Deposit $deposit, int $supplierModelId, bool $withdrawAbsent): bool
+    {
+        $list = $this->lists->latestOfDeposit($deposit->id);
+
+        if (null === $list || !$this->lists->holdsReferences($list->id)) {
+            return false;
+        }
+
+        if ($withdrawAbsent && 0 === $list->unreadableLines && $this->absent->count($list->id, $supplierModelId) > 0) {
+            return true;
+        }
+
+        return $this->absent->returningCount($list->id, $supplierModelId) > 0;
     }
 
     /**
@@ -234,12 +293,21 @@ final readonly class DepositImport
      *
      * @return array{job: CsvImporterJob, started: bool}
      */
-    private function launch(BuiltDeposit $built, SupplierModelDefinition $model, bool $dryRun, ?int $adminId, \Closure $beat, \Closure $record): array
+    private function launch(Deposit $deposit, BuiltDeposit $built, SupplierModelDefinition $model, bool $dryRun, ?int $adminId, \Closure $beat, \Closure $record, bool $withdrawAbsent = false, ?int $announcedAbsent = null): array
     {
         try {
+            $listId = $this->references->collect($deposit, $model, $built->path, fn () => $this->launcher->mappingOf($model, $built->path, $built->report->columns), $beat);
+            // The choice follows the job even when nothing could be listed: the page then says nothing was taken offline
+            if (null === $listId && $withdrawAbsent) {
+                $listId = $this->lists->open($deposit->id);
+            }
+
             $beat(true);
 
-            return $this->launcher->launch($model, $built->path, $dryRun, $adminId, $built->report->columns, $record);
+            return $this->launcher->launch($model, $built->path, $dryRun, $adminId, $built->report->columns, function (CsvImporterJob $job) use ($listId, $record, $withdrawAbsent, $announcedAbsent): void {
+                null === $listId || $this->lists->attach($listId, (int) $job->getId(), $withdrawAbsent, $announcedAbsent);
+                $record($job);
+            });
         } catch (\Throwable $failure) {
             @unlink($built->path);
 

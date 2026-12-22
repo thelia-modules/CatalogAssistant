@@ -1,0 +1,102 @@
+{% extends '@BackOfficeDefaultTwig/base.html.twig' %}
+{% set domain = 'catalogassistant.bo.default-twig' %}
+
+{% block title %}{{ 'Withdrawn products'|trans({}, domain) }} - {{ model.name }}{% endblock %}
+{% block body_testid %}catalog-assistant-withdrawn{% endblock %}
+
+{% block breadcrumb %}
+    <nav aria-label="breadcrumb" class="mb-3">
+        <ol class="breadcrumb">
+            <li class="breadcrumb-item"><a href="{{ path('admin.home') }}">{{ 'Home'|trans }}</a></li>
+            <li class="breadcrumb-item"><a href="{{ path('admin.tools.index') }}">{{ 'Tools'|trans }}</a></li>
+            <li class="breadcrumb-item"><a href="{{ path('catalogassistant.index') }}">{{ 'Catalog assistant'|trans({}, domain) }}</a></li>
+            <li class="breadcrumb-item text-break">{{ model.name }}</li>
+            <li class="breadcrumb-item active" aria-current="page">{{ 'Withdrawn products'|trans({}, domain) }}</li>
+        </ol>
+    </nav>
+{% endblock %}
+
+{% block content %}
+    {% set selectable = can_publish or can_delete %}
+    <div class="container-fluid" data-testid="catalog-assistant-withdrawn-page"{% if selectable %} data-controller="bo-bulk-select" data-bo-bulk-select-param-value="product_ids[]"{% endif %}>
+        <h1 class="h3 mb-3 text-break">{{ 'Withdrawn products of %name%'|trans({'%name%': model.name}, domain) }}</h1>
+        <p class="text-muted">{{ 'These products were taken offline because a later file of the supplier no longer holds them. Nothing deletes them unless you ask for it.'|trans({}, domain) }}</p>
+
+        {% if page.rows is empty %}
+            <div class="card" data-testid="catalog-assistant-withdrawn-empty">
+                <div class="card-body text-center py-5">
+                    <p class="mb-3">{{ 'No withdrawn product.'|trans({}, domain) }}</p>
+                    <a href="{{ path('catalogassistant.index') }}">{{ 'Back to the supplier models'|trans({}, domain) }}</a>
+                </div>
+            </div>
+        {% else %}
+            {% if selectable %}
+                <div class="card mb-3" data-testid="catalog-assistant-withdrawn-actions">
+                    <div class="card-body d-flex flex-wrap align-items-center gap-2 py-2">
+                        <span class="text-muted small">{{ 'Tick products of the list'|trans({}, domain) }}</span>
+                        <div data-bo-bulk-select-target="toolbar" hidden data-testid="catalog-assistant-withdrawn-selection">
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <span class="badge text-bg-primary"><span data-bo-bulk-select-target="count">0</span> {{ 'selected'|trans({}, domain) }}</span>
+                                {% if can_publish %}
+                                    <form method="post" action="{{ path('catalogassistant.withdrawn.restore', {id: model.id}) }}" data-bo-bulk-select-target="form" data-testid="catalog-assistant-withdrawn-restore-form">
+                                        <input type="hidden" name="_token" value="{{ assignToken() }}">
+                                        <button type="submit" class="btn btn-sm btn-primary" data-testid="catalog-assistant-withdrawn-restore">
+                                            <i class="bi bi-cloud-upload" aria-hidden="true"></i> {{ 'Put online again'|trans({}, domain) }}
+                                        </button>
+                                    </form>
+                                {% endif %}
+                                {% if can_delete %}
+                                    <form method="post" action="{{ path('catalogassistant.withdrawn.delete', {id: model.id}) }}" data-bo-bulk-select-target="form" data-testid="catalog-assistant-withdrawn-delete-form">
+                                        <input type="hidden" name="_token" value="{{ assignToken() }}">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger" data-testid="catalog-assistant-withdrawn-delete">
+                                            <i class="bi bi-trash" aria-hidden="true"></i> {{ 'Delete'|trans({}, domain) }}
+                                        </button>
+                                    </form>
+                                {% endif %}
+                            </div>
+                        </div>
+                        <span class="text-muted small ms-auto" data-testid="catalog-assistant-withdrawn-total">{{ '%count% products'|trans({'%count%': page.total}, domain) }}</span>
+                    </div>
+                </div>
+            {% endif %}
+
+            <div class="card">
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0" data-testid="catalog-assistant-withdrawn-table">
+                        <thead>
+                            <tr>
+                                {% if selectable %}
+                                    <th scope="col"><input class="form-check-input" type="checkbox" data-bo-bulk-select-target="all" data-action="change->bo-bulk-select#toggleAll" aria-label="{{ 'Select all the products of the page'|trans({}, domain) }}" data-testid="catalog-assistant-withdrawn-select-all"></th>
+                                {% endif %}
+                                <th scope="col">{{ 'Reference'|trans({}, domain) }}</th>
+                                <th scope="col">{{ 'Title'|trans({}, domain) }}</th>
+                                <th scope="col">{{ 'Withdrawn on'|trans({}, domain) }}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for row in page.rows %}
+                                <tr data-testid="catalog-assistant-withdrawn-row">
+                                    {% if selectable %}
+                                        <td><input class="form-check-input" type="checkbox" value="{{ row.productId }}" data-bo-bulk-select-target="row" data-action="change->bo-bulk-select#onRow" aria-label="{{ 'Select the product %reference%'|trans({'%reference%': row.reference}, domain) }}" data-testid="catalog-assistant-withdrawn-select"></td>
+                                    {% endif %}
+                                    <th scope="row" class="fw-normal text-break" data-testid="catalog-assistant-withdrawn-reference">{{ row.reference }}</th>
+                                    <td class="text-break">{{ row.title }}</td>
+                                    <td>{% if row.withdrawnAt %}{{ row.withdrawnAt|date('Y-m-d H:i') }}{% endif %}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            {{ component('BoPagination', {
+                route: 'catalogassistant.withdrawn',
+                currentPage: page.page,
+                lastPage: page.lastPage,
+                routeParams: {id: model.id},
+                ariaLabel: 'Pages of the withdrawn products'|trans({}, domain),
+                testid: 'catalog-assistant-withdrawn-pagination',
+            }) }}
+        {% endif %}
+    </div>
+{% endblock %}

@@ -21,6 +21,7 @@ use CatalogAssistant\Model\Map\WritingSheetTableMap;
 use CatalogAssistant\Model\WritingItemQuery;
 use CatalogAssistant\Model\WritingSheet;
 use CatalogAssistant\Model\WritingSheetQuery;
+use CatalogAssistant\Sheet\SheetStatus;
 use Propel\Runtime\ActiveQuery\Criteria;
 use Thelia\Model\Lang;
 use Thelia\Model\ProductI18nQuery;
@@ -188,6 +189,7 @@ final readonly class WritingSheetRepository
 
         $query = WritingSheetQuery::create()
             ->filterBySupplierModelId($supplierModelId)
+            ->where('NOT EXISTS (SELECT 1 FROM catalog_assistant_sheet_state s WHERE s.product_id = catalog_assistant_writing_sheet.product_id AND s.state = ?)', SheetStatus::Withdrawn->value, \PDO::PARAM_STR)
             ->orderById();
 
         if ([] !== $held) {

@@ -20,4 +20,6 @@ enum SheetStatus: string
     case ToReview = 'to_review';
     case Validated = 'validated';
     case Online = 'online';
+    /** Taken offline because a later file of the supplier no longer holds the product */
+    case Withdrawn = 'withdrawn';
 }

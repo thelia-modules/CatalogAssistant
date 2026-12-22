@@ -120,6 +120,13 @@ final readonly class WritingRunner
         $live = [];
 
         foreach ($items as $item) {
+            // Withdrawn since the run was launched: nothing is paid to write a product taken offline
+            if (SheetStatus::Withdrawn === $this->states->statusOf($item->getProductId())) {
+                $this->runs->finish($run, $item);
+
+                continue;
+            }
+
             $sheet = $this->sheets->find($item->getProductId());
 
             if (null === $sheet) {

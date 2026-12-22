@@ -57,12 +57,14 @@ final readonly class DepositImportLauncher
     /**
      * The claim of the deposit is the reservation of the import: of two requests, one takes it.
      *
+     * @param int|null $announcedAbsent the number of absent products the merchant was shown, asked for with $withdrawAbsent
+     *
      * @throws DepositRefused
      * @throws InvalidSupplierModel
      */
-    public function import(int $depositId, ?int $adminId): ImportRunProgress
+    public function import(int $depositId, ?int $adminId, bool $withdrawAbsent = false, ?int $announcedAbsent = null): ImportRunProgress
     {
-        return $this->queue($this->deposits->underLock($depositId, function (Deposit $held) use ($adminId): int {
+        return $this->queue($this->deposits->underLock($depositId, function (Deposit $held) use ($adminId, $withdrawAbsent, $announcedAbsent): int {
             $held = $this->takeOverLost($held);
 
             if (false === $this->runs->living($held->id)?->dryRun) {
@@ -70,13 +72,18 @@ final readonly class DepositImportLauncher
             }
 
             $this->imports->assertCanImport($held);
+
+            if ($withdrawAbsent) {
+                $this->imports->assertNoMoreAbsentThanAnnounced($held, $announcedAbsent);
+            }
+
             $this->deposits->holdFiles($held->id);
 
             if (!$this->deposits->claimImport($held->id, $held->importJobId, $held->importStarting ? $held->updatedAt : null)) {
                 throw new DepositRefused(self::ALREADY_STARTED);
             }
 
-            return $this->runs->create($held->id, false, $adminId, $held->importJobId)->getId();
+            return $this->runs->create($held->id, false, $adminId, $held->importJobId, $withdrawAbsent, $withdrawAbsent ? $announcedAbsent : null)->getId();
         }));
     }
 

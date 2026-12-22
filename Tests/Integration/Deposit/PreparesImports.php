@@ -14,6 +14,10 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Tests\Integration\Deposit;
 
+use CatalogAssistant\Absence\AbsentProducts;
+use CatalogAssistant\Absence\FileListRepository;
+use CatalogAssistant\Absence\FileReferenceCollector;
+use CatalogAssistant\Absence\SupplierImports;
 use CatalogAssistant\Deposit\DepositImport;
 use CatalogAssistant\Deposit\DepositRefused;
 use CatalogAssistant\Deposit\DepositRepository;
@@ -68,6 +72,10 @@ trait PreparesImports
                 new UploadStore($this->projectDirectory(), new ImageArchiveExtractor()),
             ),
             new ImportJobRepository(),
+            new FileReferenceCollector(new FileListRepository(), $opener ?? new ReaderFactoryWorkSourceOpener(new ReaderFactory()), new ReaderFactory(), new RuleSetFactory(new NumberParser())),
+            new FileListRepository(),
+            new AbsentProducts(),
+            new SupplierImports($models),
         );
     }
 
@@ -86,11 +94,11 @@ trait PreparesImports
      *
      * @return array{job: CsvImporterJob, started: bool}
      */
-    protected function prepare(bool $dryRun, int $depositId, ?int $adminId, ?RecordingJobStarter $starter = null): array
+    protected function prepare(bool $dryRun, int $depositId, ?int $adminId, ?RecordingJobStarter $starter = null, bool $withdrawAbsent = false): array
     {
         $starter ??= new RecordingJobStarter();
         $bus = new RecordingBus();
-        $asked = $dryRun ? $this->launcher($bus)->simulate($depositId, $adminId) : $this->launcher($bus)->import($depositId, $adminId);
+        $asked = $dryRun ? $this->launcher($bus)->simulate($depositId, $adminId) : $this->launcher($bus)->import($depositId, $adminId, $withdrawAbsent, $withdrawAbsent ? $this->announcedAbsent($depositId) : null);
         $message = $bus->messages[0];
         \assert($message instanceof RunDepositImport);
         $this->runner($starter)->run($message->runId);
@@ -102,5 +110,16 @@ trait PreparesImports
         }
 
         return ['job' => $starter->started[array_key_last($starter->started)], 'started' => $progress->jobStarted];
+    }
+
+    /**
+     * The number of absent products the page of the deposit shows before the import.
+     */
+    protected function announcedAbsent(int $depositId): int
+    {
+        $deposit = (new DepositRepository())->find($depositId);
+        $list = null === $deposit ? null : (new FileListRepository())->shownBy($deposit);
+
+        return null === $list ? 0 : (new AbsentProducts())->count($list->id, (int) $deposit->supplierModelId);
     }
 }

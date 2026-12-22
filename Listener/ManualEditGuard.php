@@ -166,6 +166,7 @@ final readonly class ManualEditGuard implements EventSubscriberInterface
         if ($event->productCreated) {
             $this->imports->noteCreated($event->productId, $event->jobId);
             $this->sheets->set($event->productId, SheetStatus::Imported, null, $modelId);
+            $this->sheets->noteOrigin($event->productId, $modelId);
             ProductQuery::create()->filterById($event->productId)->update(['Visible' => 0]);
             ProductTableMap::clearInstancePool();
         }
