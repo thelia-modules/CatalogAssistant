@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0
+
+Run `php Thelia module:refresh` after the update: it applies `Config/update/1.1.0.sql`, which adds two tables (see the README for what to do after it).
+
+### Added
+
+- A monthly AI spending ceiling for the module, all its usages together, set on the home page of the assistant: 2 US dollars by default, empty or 0 for none. The page shows what was spent this month. **A shop that updates gets the default ceiling.**
+- A box on the deposit page, unticked by default, takes offline the products of the supplier the files no longer hold, with their number before the import. A screen per supplier model lists these withdrawn products, puts them online again or deletes them. Nothing deletes a product unless a person asks for it. Only products that an import of the supplier model created are concerned: products made by hand or by another supplier are never touched, and sheets recorded before their origin was kept are never taken offline. The import is refused, to be simulated again, when another import of the supplier was asked since the simulation, or when more products are absent than the page showed. The number shown stays a maximum while the import is followed: when more products are absent by then, none is taken offline and the page says so. What follows an import is not run more than 24 hours after its end. The page also says how many lines of the files have no reference. Nothing is taken offline, and nothing is brought back, once a later import of the supplier was asked. When what follows an import fails, the deposit page says so and offers to relaunch it; without the box, the relaunch takes nothing offline. A withdrawn product that comes back in a file stays offline and goes back to review.
+
 ## 1.0.1
 
 Run `php Thelia module:refresh` after the update: it applies `Config/update/1.0.1.sql`.

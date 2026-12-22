@@ -27,7 +27,7 @@ Les écrans s'appuient sur les services PHP décrits plus bas, qui restent utili
 - Thelia 3.3.0 ou plus.
 - CsvImporter 2.1.0 ou plus, actif ; 2.1.1 pour un fournisseur de plusieurs milliers de références, dont le profil dépasse 64 Ko.
 - L'activation crée les tables quand le module n'en a aucune. Une base qui n'en a qu'une partie n'est pas complétée : le script d'installation supprime les tables avant de les recréer.
-- Après une mise à jour du module : `php Thelia module:refresh` joue les scripts de `Config/update/`, qui peuvent être rejoués sans risque. Thelia ne régénère pas les classes Propel d'un module déjà actif : quand la version ajoute une table (c'est le cas de la 1.0.1), déplacer `var/propel/<env>` puis lancer `php bin/console cache:clear`, sinon la page d'un dépôt répond en erreur (`ImportRunTableMap` introuvable). Redémarrer ensuite les workers (`php bin/console messenger:stop-workers`), qui gardent l'ancien code en mémoire.
+- Après une mise à jour du module : `php Thelia module:refresh` joue les scripts de `Config/update/`, qui peuvent être rejoués sans risque. Thelia ne régénère pas les classes Propel d'un module déjà actif : quand la version ajoute une table (c'est le cas de la 1.0.1 et de la 1.1.0), déplacer `var/propel/<env>` puis lancer `php bin/console cache:clear`, sinon la page d'un dépôt répond en erreur (`ImportRunTableMap` introuvable). Redémarrer ensuite les workers (`php bin/console messenger:stop-workers`), qui gardent l'ancien code en mémoire.
 - Pour les fonctions d'IA (analyse, rédaction, traduction, caractéristiques) : la couche IA de Thelia activée, une connexion à un fournisseur, et un modèle affecté à chaque gamme utilisée. La fusion, l'import et les corrections manuelles n'en ont pas besoin.
 - Pour l'analyse d'un dépôt, la simulation, l'import, la préparation du référentiel de caractéristiques et la rédaction : un worker qui consomme la file `async_heavy` de Messenger, comme pour un import (`php bin/console messenger:consume async_heavy`). Sans lui, ces tâches restent en attente ; l'écran le dit après une minute.
 
@@ -44,6 +44,8 @@ Chaque appel passe par la passerelle IA du cœur, sous un de ces usages. Dans le
 | `catalogassistant.feature_reference` | Advanced | choisir, rapprocher et traduire les caractéristiques |
 
 La description de chaque usage, telle que la montre le registre des usages d'IA, se traduit par le catalogue du module (`I18n/fr_FR.php`, `I18n/en_US.php`, domaine `catalogassistant`) : un usage de plus demande sa phrase dans les deux fichiers.
+
+En plus des budgets de Thelia, le module a son propre plafond de dépense, le réglage `ai_monthly_ceiling`, sur la page d'accueil de l'assistant (droit de modification du module) : la dépense maximale par mois civil, tous ses usages d'IA confondus, en dollars US. Le défaut est de 2 ; vide ou `0` : pas de plafond propre ; les décimales s'écrivent avec une virgule ou un point. La dépense est lue dans le journal d'usage de l'IA de Thelia, appels en échec mais facturés compris, et affichée en face du plafond. Le plafond est contrôlé avant chaque appel, second essai compris. Le coût d'un appel n'est connu qu'une fois terminé : un appel passe tant que le plafond n'est pas atteint et peut le dépasser de son propre coût (des traitements simultanés, chacun du leur). Au plafond, le travail déjà fait est gardé ; il se reprend après avoir relevé le plafond, ou le mois suivant (raison `monthly_ceiling_reached`).
 
 Quand la passerelle refuse l'appel (usage inactif ou sans modèle, modèle sans sortie structurée, budget épuisé, trop de requêtes, fournisseur injoignable, garde-fou, juridiction refusée, réponse inutilisable deux fois de suite), le module lève `Ai\AiCallFailed` avec un message clair pour le marchand, un `reason` et un `retryLater`. Rien n'est écrit pour une analyse ou un référentiel. Une rédaction se met en pause quand un nouvel essai peut aboutir (budget, requêtes, fournisseur), et s'arrête avec le motif sinon ; ce qui est déjà écrit reste écrit.
 
@@ -68,6 +70,8 @@ L'assistant est dans le menu Outils du back-office, et sur la page Outils (carte
 9. Relecture des fiches par gabarit, validation, corrections.
 10. Mise en ligne.
 
+Aux dépôts suivants d'un même fournisseur, le marchand peut aussi mettre hors ligne les produits que ses fichiers ne contiennent plus (voir « Produits absents du dernier fichier »).
+
 ### Les écrans
 
 - Liste des modèles (page d'accueil de l'assistant) : un modèle par ligne, avec son nombre de fiches, celles à vérifier, la date de son dernier dépôt, le lien vers ses réglages, et la suppression. Le bouton « Nouveau dépôt » mène au dépôt.
@@ -91,7 +95,7 @@ Le droit du module (Profils, ligne CatalogAssistant) se règle en trois niveaux 
 - création : déposer, choisir les catégories écartées et lancer l'analyse, répondre aux questions et terminer la série, préparer (avec sa table de correspondance), corriger et appliquer le référentiel, simuler ;
 - modification : importer pour de bon, lancer et reprendre la rédaction, régler un modèle (catégories écartées, rédaction), supprimer un modèle.
 
-La ressource `admin.catalogassistant.publish`, à donner à part dans Profils en modification, commande valider, tout valider, corriger une fiche et mettre en ligne. Le droit de modification du module ne la remplace pas : un profil qui a tous les droits du module sans cette ressource voit la relecture, sans pouvoir agir. Elle est créée à l'activation du module (et à sa mise à jour), sans accès pour les profils existants ; seul le super-administrateur l'a d'emblée.
+La ressource `admin.catalogassistant.publish`, à donner à part dans Profils en modification, commande valider, tout valider, corriger une fiche, mettre en ligne, cocher la mise hors ligne des produits absents et remettre en ligne un produit retiré. Supprimer un produit retiré demande le droit de suppression sur les produits de la boutique. Le droit de modification du module ne la remplace pas : un profil qui a tous les droits du module sans cette ressource voit la relecture, sans pouvoir agir. Elle est créée à l'activation du module (et à sa mise à jour), sans accès pour les profils existants ; seul le super-administrateur l'a d'emblée.
 
 L'aperçu de la simulation et le rapport de l'import s'ouvrent dans CsvImporter (page du job) : ils demandent en plus le droit de lecture de CsvImporter.
 
@@ -115,7 +119,7 @@ Le bouton d'import est dans la page du dépôt, avec une case de confirmation. I
 - la simulation date de plus de 24 heures ;
 - les fichiers ou le modèle ont changé depuis la simulation (empreinte des fichiers et du modèle) ;
 - un import de ce dépôt est déjà en attente, en cours ou terminé (seul un import échoué se relance) ;
-- la simulation ne crée et ne met à jour aucun produit et ne charge aucune image (les images à charger comptent comme une écriture) : l'écran n'offre pas l'import et dit combien de lignes sont refusées ou inchangées. Un import terminé qui n'a rien écrit le dit aussi, et n'offre plus la rédaction ni la relecture.
+- la simulation ne crée et ne met à jour aucun produit et ne charge aucune image (les images à charger comptent comme une écriture), et l'import n'aurait ni produit à retirer (case cochée) ni produit retiré à reprendre : l'écran n'offre pas l'import et dit combien de lignes sont refusées ou inchangées. Un import terminé qui n'a rien écrit le dit aussi, et n'offre plus la rédaction ni la relecture.
 
 Simulation et import refont la fusion des fichiers du dépôt : le fichier de travail n'est jamais gardé. La requête vérifie et réserve, puis un worker de la file `async_heavy` fusionne et lance l'import (`Deposit\Run\RunDepositImport`) ; la page du dépôt suit la préparation et dit pourquoi elle a échoué. Tant qu'elle attend ou tourne, les fichiers du dépôt ne changent pas. Une préparation que personne n'a prise se redonne à un worker ou s'annule depuis la page ; une préparation sans signe de vie depuis 10 minutes se relance. Si c'est le job de CsvImporter qui reste en attente, lancer `php bin/console csvimporter:run-job <id>`. Une fois la simulation terminée, la page liste ce que l'import créera dans la boutique (100 lignes au plus, avec le total). Dans une boutique sans file, la fusion se fait dans la requête (voir les limites).
 
@@ -227,6 +231,36 @@ Pour changer une partie d'un modèle, `SupplierModelDefinition::withChanges(arra
 - Le résultat est un objet `Merge\BuiltDeposit` : le chemin du fichier, un rapport (lignes lues, gardées, écartées, sans clé, illisibles, cellules écrites, colonnes) et le nombre d'articles.
 
 Le fichier de travail est un CSV en UTF-8, séparé par `;`, avec une ligne par article classée par clé. Il est écrit dans `var/catalog-assistant/work/` (hors docroot, 0600). Une cellule qui commencerait par `=`, `+`, `-` ou `@` y est préfixée d'une apostrophe, que l'import retire. Les références restent du texte de bout en bout : `06015162` garde son zéro.
+
+### Produits absents du dernier fichier
+
+Après une simulation, la page du dépôt propose la case « Mettre hors ligne les produits absents de ces fichiers », décochée par défaut, avec leur nombre, le nombre de produits en ligne du fournisseur et les premières références. S'il n'y en a aucun, il n'y a pas de case. Le choix et le nombre affiché sont attachés au job de l'import demandé : une demande suivante, même annulée ou refusée, ne change pas ce qu'un job déjà créé doit faire. Une fois l'import réussi, les produits concernés passent hors ligne et leur fiche passe `withdrawn`. Une simulation, un import échoué ou une case non cochée ne changent rien. Un import traité une seconde fois non plus.
+
+Un produit est « du fournisseur » quand c'est un import de son modèle qui l'a **créé**. Cette origine est écrite à la création et n'est jamais remplacée. Un produit créé à la main ou par un autre fournisseur, puis mis à jour par ce fichier ou marqué « à vérifier », n'est ni mis hors ligne, ni compté, ni listé, ni supprimable ici. Un modèle supprimé emporte l'origine : ses produits ne sont plus jamais touchés. Les fiches enregistrées avant que l'origine soit mémorisée ont une origine inconnue et ne sont jamais mises hors ligne ; la page du dépôt dit combien d'entre elles sont absentes des fichiers.
+
+Un produit du fournisseur est « absent » quand ni sa référence ni celle d'aucune de ses déclinaisons n'est dans les fichiers. Le doute garde le produit en ligne :
+
+- une ligne refusée, écartée par un filtre ou inchangée compte comme présente ; les références sont lues dans les fichiers déposés et dans le fichier fusionné, telles qu'elles sont écrites puis après les règles du profil ;
+- tous les onglets d'un classeur sont lus, et toutes les cellules d'un fichier qu'aucune description du modèle ne nomme ;
+- si une ligne d'un fichier est illisible (nombre de colonnes, encodage, cellule en erreur), la case n'est pas proposée et la page dit combien de lignes le sont.
+
+Une ligne lisible sans référence ne nomme aucun produit : la case reste proposée et la page dit à côté combien de lignes n'en ont pas, parmi les fichiers que le modèle décrit.
+
+L'import est refusé, avec le message « simulez à nouveau », quand un import réel du même fournisseur a été demandé depuis la simulation (l'import échoué de ce dépôt, que l'on relance, ne compte pas), ou, case cochée, quand les produits absents sont plus nombreux que le nombre affiché (le formulaire l'envoie ; absent ou illisible, l'import est refusé aussi).
+
+Le nombre affiché est un maximum jusqu'au bout. Au début de la suite de l'import, si les produits absents en ligne sont plus nombreux, aucun n'est mis hors ligne et la page du dépôt le dit : déposer de nouveau les fichiers, simuler, puis importer en cochant la case. Une reprise après une coupure déduit ce qui est déjà fait, et la page affiche le total.
+
+La suite d'un import n'est exécutée (file, commande ou bouton) que dans les 24 heures qui suivent la fin de son job (`AbsenceApplier::FOLLOW_UP_LIFETIME_SECONDS`) : un import plus récent fait dans CsvImporter avec un autre profil n'est pas vu. Passé ce délai, ou quand la fin du job n'est pas enregistrée, rien n'est mis hors ligne ni ramené à la relecture, et la page du dépôt le dit.
+
+L'écran « Produits retirés » d'un modèle (liste des modèles et page du dépôt, `/admin/catalog-assistant/model/{id}/withdrawn`) les liste par pages de 50, avec référence, titre et date du retrait. « Remettre en ligne » rend au produit sa visibilité et sa fiche son état d'avant. « Supprimer » mène à une page de confirmation qui dit combien de produits seront supprimés, définitivement, par l'événement de suppression du cœur ; chaque produit est revérifié (encore retiré, hors ligne, de ce modèle), sinon il est gardé et signalé. On ne supprime que les produits cochés de la page affichée.
+
+Une fiche `withdrawn` n'est ni rédigée ni mise en ligne, et elle est comptée à part. Quand son produit revient dans un fichier importé, case cochée ou non, elle quitte la liste, reste hors ligne et passe `to_review` avec le motif : il n'est jamais remis en ligne tout seul. Un produit retiré remis en ligne à la main retrouve son état au prochain import qui le contient.
+
+Ce traitement suit l'import : par un second consommateur du message de CsvImporter dans une boutique avec file, à la fin de la commande `csvimporter:run-job` sans file, et seulement si elle réussit. Quand l'import s'arrête sur une erreur, ce second consommateur échoue aussi, pour que la nouvelle tentative de la file l'exécute ; il ne demande pas lui-même de tentative. Les traitements de deux imports d'un même fournisseur ne tournent jamais en même temps.
+
+**Rien n'est fait dès qu'un import réel plus récent du même fournisseur a été demandé** (terminé, en attente ou échoué) : les références lues sont celles d'un fichier plus ancien. La règle vaut aussi pour un traitement rejoué tard, et pour une mise hors ligne en cours, qui s'arrête avant la tranche de produits suivante.
+
+Si le traitement n'a pas eu lieu, la page du dépôt le dit, case cochée ou non, et le journal de la boutique en donne la raison en cas d'échec. Case cochée, le bouton « Relancer la mise hors ligne » (même droit que la case) le rejoue. Case non cochée, « Relancer la suite de l'import » (droit de modification du module) repasse seulement à vérifier les produits retirés revenus dans les fichiers : rien n'est mis hors ligne. La relance ne fait rien quand le traitement a déjà réussi.
 
 ## Lancer l'import
 
@@ -373,7 +407,7 @@ Après chaque ligne écrite, le module garde l'empreinte (SHA-256) de chaque val
 
 ## État des fiches
 
-L'état de chaque fiche vit dans la table `catalog_assistant_sheet_state` du module, jamais dans une catégorie de la boutique. Les états prévus sont `imported`, `to_review`, `validated` et `online`, avec la liste des champs à revoir et le modèle d'origine.
+L'état de chaque fiche vit dans la table `catalog_assistant_sheet_state` du module, jamais dans une catégorie de la boutique. Les états prévus sont `imported`, `to_review`, `validated`, `online` et `withdrawn` (voir « Produits absents du dernier fichier »), avec la liste des champs à revoir et le modèle d'origine.
 
 Fonctionnement :
 
@@ -401,6 +435,16 @@ public function onSheetWritten(ProductSheetWrittenEvent $event): void
 }
 ```
 
+## Contrôle des fiches importées
+
+`Tests/Playwright/sheet-check.spec.ts` prépare le contrôle humain d'un import, en lecture seule sur la boutique ; il est sauté sans `SHEET_CHECK_FILE`.
+
+```bash
+SHEET_CHECK_FILE=/chemin/fiches.json SHEET_CHECK_OUTPUT=/chemin/resultat npx playwright test sheet-check.spec.ts
+```
+
+L'entrée est une liste `{"supplier": …, "reference": …, "source": {colonne: valeur}, "expected": {"price": …, "reference": …, "category": …}}` (`category` facultative, `price` hors taxes). La sortie est une page `index.html` autonome : par fiche, la ligne du fichier à côté de la fiche créée et de ses captures, le verdict automatique sur la référence et le prix, les cases à cocher, les totaux par fournisseur et l'export CSV. Le parcours va au bout de la liste puis échoue en nommant les fiches absentes ou fausses. La langue lue est celle par défaut de la boutique (`SHEET_CHECK_LOCALE` pour une autre). La base de la boutique est lue (`MYSQL_COMMAND`, DDEV par défaut) pour les caractéristiques et certains noms de catégories.
+
 ## Volumétrie
 
 Le module ne garde jamais un fichier entier en mémoire. Les fichiers du dépôt sont lus en flux. Leurs cellules passent par la table `catalog_assistant_work_row` (une ligne par cellule), insérées par paquets de 500, puis relues article par article et écrites dans le fichier de travail. La table est vidée par tranches de 5 000 à la fin, y compris quand la fusion échoue ; un processus tué en cours de route peut laisser les lignes de son lot, qu'aucun nettoyage de cette version ne retire.
@@ -408,6 +452,7 @@ Le module ne garde jamais un fichier entier en mémoire. Les fichiers du dépôt
 
 ## Limites connues
 
+- Produits absents : un produit que deux fournisseurs vendent est rattaché à celui dont l'import l'a créé : absent du fichier de celui-là, il est mis hors ligne même si l'autre le propose encore.
 - Catégories associées : l'IA peut proposer qu'un produit appartienne à d'autres catégories que la principale, quand elle en est sûre. Ces catégories sont gardées dans la proposition, mais ne sont pas écrites : CsvImporter ne pose qu'une catégorie par produit à l'import.
 - Caractéristiques à valeurs multiples : la règle `map` traduit les cellules entières. Une combinaison de valeurs qu'aucun fichier déjà lu n'a montrée n'est pas traduite à l'import : elle est écrite telle que le fournisseur l'a écrite. Lancer `prepare` avant l'import ajoute les combinaisons du nouveau dépôt.
 - Estimation du coût d'une rédaction qui n'a pas encore d'historique : calculée sur le prix du modèle affecté à l'usage, sans vérifier la connexion ni la devise. Elle est donnée comme estimée, avec des constantes qui n'ont pas été calées sur des mesures réelles. Dès que des appels ont eu lieu, la moyenne des 10 derniers la remplace.
