@@ -28,7 +28,6 @@ use Symfony\Component\Translation\Translator;
 final class FieldLabelTest extends TestCase
 {
     private const MODULE = __DIR__.'/../../..';
-    private const IMPORTER = __DIR__.'/../../../../CsvImporter';
 
     #[DataProvider('labels')]
     public function testAFieldIsNamedInTheLanguageOfTheInterface(string $locale, string $field, ?string $name, ?string $locale2, string $expected): void
@@ -77,10 +76,12 @@ final class FieldLabelTest extends TestCase
     {
         $translator = new Translator($locale);
         $translator->addLoader('array', new ArrayLoader());
+        // The importer is not always installed next to this module.
+        $importer = \dirname((string) (new \ReflectionClass(CatalogField::class))->getFileName(), 2);
 
         foreach (['fr_FR', 'en_US'] as $language) {
             $translator->addResource('array', require self::MODULE.'/I18n/backOffice/default-twig/'.$language.'.php', $language, 'catalogassistant.bo.default-twig');
-            $translator->addResource('array', require self::IMPORTER.'/I18n/backOffice/default-twig/'.$language.'.php', $language, 'csvimporter.bo.default-twig');
+            $translator->addResource('array', require $importer.'/I18n/backOffice/default-twig/'.$language.'.php', $language, 'csvimporter.bo.default-twig');
         }
 
         return new FieldLabel($translator);
