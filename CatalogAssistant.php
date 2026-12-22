@@ -29,7 +29,9 @@ class CatalogAssistant extends BaseModule
 
     public function postActivation(?ConnectionInterface $con = null): void
     {
-        $this->upgradeSchema($con ?? Propel::getConnection());
+        $con ??= Propel::getConnection();
+        $this->installSchema($con);
+        $this->upgradeSchema($con);
         (new AdminResourceSeeder())->seed();
     }
 
@@ -49,6 +51,19 @@ class CatalogAssistant extends BaseModule
     public function postUpdate(string $currentVersion, string $newVersion): void
     {
         $this->upgradeSchema(Propel::getConnection());
+    }
+
+    /**
+     * The install script drops the tables before it creates them: it runs only when the module has none at all.
+     */
+    private function installSchema(ConnectionInterface $connection): void
+    {
+        $statement = $connection->prepare('SELECT COUNT(*) FROM `information_schema`.`TABLES` WHERE `TABLE_SCHEMA` = DATABASE() AND `TABLE_NAME` LIKE \'catalog\\_assistant\\_%\'');
+        $statement->execute();
+
+        if (0 === (int) $statement->fetchColumn()) {
+            (new Database($connection))->insertSql(null, [__DIR__.'/Config/TheliaMain.sql']);
+        }
     }
 
     /**
