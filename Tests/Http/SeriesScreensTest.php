@@ -105,6 +105,27 @@ final class SeriesScreensTest extends DepositScreenTestCase
         self::assertCount(1, $page->filter('[data-state="current"]'), 'the thread is still read');
     }
 
+    public function testWhatIsCreatedWithoutAQuestionIsListedBeforeTheImport(): void
+    {
+        $series = $this->analysedSeries()['series'];
+
+        self::assertCount(0, $this->get('/admin/catalog-assistant/series/'.$series)->filter('[data-testid="catalog-assistant-creations"]'), 'nothing was created without a question');
+
+        $items = [['kind' => 'value', 'name' => 'Extra large', 'column' => 'Taille', 'attribute' => 'Size', 'rows' => 3], ['kind' => 'category', 'name' => 'Helmets > Trial', 'column' => 'Famille', 'attribute' => null, 'rows' => 12]];
+        $run = \CatalogAssistant\Model\AnalysisRunQuery::create()->filterBySeriesId($series)->findOne();
+        $run->setOutcome(json_encode(['seriesId' => $series, 'creations' => $items, 'creationsTotal' => 140], \JSON_THROW_ON_ERROR))->save();
+
+        $page = $this->get('/admin/catalog-assistant/series/'.$series);
+        $lines = $page->filter('[data-testid="catalog-assistant-creation"]')->each(static fn (Crawler $node): string => preg_replace('/\s+/', ' ', trim($node->text())) ?? '');
+
+        self::assertSame(['Value "Extra large" of the attribute "Size" Taille 3', 'Category "Helmets > Trial" Famille 12'], $lines);
+        self::assertStringContainsString('140', $page->filter('[data-testid="catalog-assistant-creations-title"]')->text());
+        self::assertStringContainsString('138', $page->filter('[data-testid="catalog-assistant-creations-more"]')->text());
+
+        $deposit = $this->get('/admin/catalog-assistant/deposit/'.$run->getDepositId());
+        self::assertCount(2, $deposit->filter('[data-testid="catalog-assistant-creation"]'), 'the page the import starts from tells it too');
+    }
+
     public function testTheThreadOpensWithTheAssistantThenTheCurrentQuestionThenTheNextOnes(): void
     {
         $series = $this->analysedSeries()['series'];

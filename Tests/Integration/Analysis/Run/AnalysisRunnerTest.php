@@ -14,8 +14,10 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Tests\Integration\Analysis\Run;
 
+use CatalogAssistant\Admin\Presenter\CreationsPresenter;
 use CatalogAssistant\Ai\AiCallFailed;
 use CatalogAssistant\Analysis\AnalysisOutcome;
+use CatalogAssistant\Analysis\DepositInput;
 use CatalogAssistant\Analysis\OutcomeStatus;
 use CatalogAssistant\Analysis\Run\AnalysisRunLost;
 use CatalogAssistant\Analysis\Run\AnalysisRunner;
@@ -67,7 +69,7 @@ final class AnalysisRunnerTest extends IntegrationTestCase
     public function testAnUnknownSupplierIsAnalysedAndTheOutcomeIsKeptWithItsSeries(): void
     {
         $path = $this->writeFile('tarif.csv', "Référence;Désignation;Famille;Taille;Prix achat;Marque\nHJ-1-S;Casque jet ABS 1;CASQUES JET;S;40,50;ACME\nHJ-1-M;Casque jet ABS 1;CASQUES JET;M;41,50;ACME\nHJ-2-M;Casque jet ABS 2;CASQUES JET;M;42,50;ACME\n");
-        $deposit = $this->storeDeposit([new \CatalogAssistant\Analysis\DepositInput($path, 'tarif.csv')], null, 'Tarif supplier');
+        $deposit = $this->storeDeposit([new DepositInput($path, 'tarif.csv')], null, 'Tarif supplier');
         $gateway = new ScriptedGateway([
             ScriptedGateway::structured(FileAnalyzerTest::answer(), '0.020000'),
             self::matchesAnswer([['id' => 1, 'target' => 'Casques zz > Jet zz', 'alternatives' => [], 'certainty' => 0.9, 'reason' => 'Helmets']]),
@@ -94,6 +96,47 @@ final class AnalysisRunnerTest extends IntegrationTestCase
         );
         self::assertNotNull(AnalysisSeriesQuery::create()->findPk($progress->outcome['seriesId']), 'the series of the outcome exists');
         self::assertNull($this->modelOfDeposit((int) $deposit->getId()), 'a model that is only proposed is not the model of the deposit');
+    }
+
+    public function testADepositOfTooManyKindsOfFilesFailsWithTheirNumberAndNoRequest(): void
+    {
+        $inputs = [];
+
+        foreach (range('A', 'I') as $kind) {
+            $inputs[] = new DepositInput($this->writeFile("kind $kind.csv", "Code $kind;Label $kind\nA;B\n"), "kind $kind.csv");
+        }
+
+        $runId = $this->queued($this->storeDeposit($inputs, null, 'Many kinds')->getId());
+        $gateway = new ScriptedGateway([]);
+
+        $this->runner($gateway)->run($runId);
+
+        $progress = $this->progressOf($runId);
+
+        self::assertSame(AnalysisRunner::TOO_MANY_KINDS, $progress->error);
+        self::assertSame(['%found%' => '9', '%max%' => '8'], $progress->errorParameters);
+        self::assertFalse($progress->retryLater);
+        self::assertSame([], $gateway->requests);
+    }
+
+    public function testWhatIsCreatedBeyondTheQuestionsIsListedForTheSeries(): void
+    {
+        $saved = $this->saveAcme();
+        $matches = array_map(static fn (int $id): array => ['id' => $id, 'target' => 'Casques zz > Trial zz', 'alternatives' => [], 'certainty' => 0.9, 'reason' => 'Trial helmets'], range(1, 25));
+        $families = array_map(static fn (int $number): string => \sprintf('%02d-1-M;Item;FAMILY %02d;M;10,00', $number, $number), range(1, 25));
+        $runId = $this->queued($this->storeDeposit($this->deposit([...$this->knownLines(), ...$families]), $saved->id)->getId());
+
+        $this->runner(new ScriptedGateway([self::matchesAnswer($matches)]))->run($runId);
+
+        $presenter = new CreationsPresenter($this->launcher(new RecordingBus()));
+        $seriesId = (int) $this->progressOf($runId)->outcome['seriesId'];
+
+        self::assertSame(
+            ['total' => 1, 'items' => [['kind' => 'category', 'name' => 'Casques zz > Trial zz', 'column' => 'Famille', 'attribute' => null, 'rows' => 5]]],
+            $presenter->ofSeries($seriesId),
+            'the twenty questions ask for twenty families, the five others are created without a question',
+        );
+        self::assertSame(['total' => 0, 'items' => []], $presenter->ofSeries($seriesId + 1));
     }
 
     public function testADepositOfAKnownSupplierWithoutNewValueCostsNoRequestAndWritesAnOutcomeOfNoRequest(): void

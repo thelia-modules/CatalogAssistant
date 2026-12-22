@@ -56,6 +56,14 @@ final readonly class AnalysisLauncher
     }
 
     /**
+     * @return list<array<string, mixed>>
+     */
+    public function outcomesOfSeries(int $seriesId): array
+    {
+        return $this->runs->outcomesOfSeries($seriesId);
+    }
+
+    /**
      * Hands out again a run that waits or has failed, and says whether the queue took it.
      *
      * @throws AnalysisRefused

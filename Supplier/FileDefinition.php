@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Supplier;
 
+use CatalogAssistant\Recognition\HeaderNormalizer;
 use Symfony\Component\DependencyInjection\Attribute\Exclude;
 
 /**
@@ -26,6 +27,7 @@ final readonly class FileDefinition
     /**
      * @param list<string>|null $keep        names kept by the pivot of a long file; null keeps every name
      * @param int               $headerLines the lines the header spans: 1, or 2 for a line of groups over the line of the columns
+     * @param list<string>|null $seenColumns for a definition that stands for a group of files, the normalised headers seen in any of them; null for one file
      */
     public function __construct(
         public string $role,
@@ -37,6 +39,7 @@ final readonly class FileDefinition
         public ?string $valueColumn = null,
         public ?array $keep = null,
         public int $headerLines = 1,
+        public ?array $seenColumns = null,
     ) {
         if ('' === trim($role) || '' === trim($key)) {
             throw new InvalidSupplierModel('A file needs a role and the header of its key column');
@@ -74,6 +77,12 @@ final readonly class FileDefinition
             throw new InvalidSupplierModel('"headerLines" is 1 or 2');
         }
 
+        $seenColumns = $data['seenColumns'] ?? null;
+
+        if (null !== $seenColumns && (!\is_array($seenColumns) || !array_is_list($seenColumns) || \in_array(false, array_map(\is_string(...), $seenColumns), true))) {
+            throw new InvalidSupplierModel('"seenColumns" is a list of headers');
+        }
+
         return new self(
             self::text($data, 'role') ?? '',
             $layout,
@@ -84,6 +93,7 @@ final readonly class FileDefinition
             self::text($data, 'valueColumn'),
             $keep,
             $headerLines,
+            null === $seenColumns ? null : (new HeaderNormalizer())->normalizeAll($seenColumns),
         );
     }
 
@@ -102,6 +112,10 @@ final readonly class FileDefinition
 
         if (1 !== $this->headerLines) {
             $data['headerLines'] = $this->headerLines;
+        }
+
+        if (null !== $this->seenColumns) {
+            $data['seenColumns'] = $this->seenColumns;
         }
 
         return $data;

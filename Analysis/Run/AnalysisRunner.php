@@ -19,6 +19,7 @@ use CatalogAssistant\Ai\CallObserver;
 use CatalogAssistant\Analysis\AnalysisOutcome;
 use CatalogAssistant\Analysis\DepositAnalyzer;
 use CatalogAssistant\Analysis\OutcomeStatus;
+use CatalogAssistant\Analysis\TooManyFileKinds;
 use CatalogAssistant\Deposit\Deposit;
 use CatalogAssistant\Deposit\DepositRepository;
 use CatalogAssistant\Model\AnalysisRun;
@@ -36,6 +37,7 @@ use Thelia\Model\Lang;
 final readonly class AnalysisRunner
 {
     public const UNEXPECTED_ERROR = 'The analysis stopped on an unexpected error. Try again, and tell the person who looks after the shop if it lasts.';
+    public const TOO_MANY_KINDS = 'This deposit holds %found% different kinds of files, and at most %max% can be analysed at once. Remove the files you do not need to import, or split the deposit, then start the analysis again.';
     public const UNREADABLE_FILE = 'A file of the deposit cannot be read. Check that it is a CSV file or an xlsx workbook, and deposit it again.';
     public const MISSING_DEPOSIT = 'This deposit does not exist.';
     public const MISSING_MODEL = 'This supplier model does not exist.';
@@ -63,6 +65,8 @@ final readonly class AnalysisRunner
             return;
         } catch (AiCallFailed $failure) {
             $this->fail($run, $failure->getMessage(), $failure->retryLater);
+        } catch (TooManyFileKinds $refused) {
+            $this->fail($run, self::TOO_MANY_KINDS, false, ['%found%' => (string) $refused->found, '%max%' => (string) $refused->maximum]);
         } catch (UnreadableFileException) {
             $this->fail($run, self::UNREADABLE_FILE, false);
         } catch (\Throwable $exception) {
@@ -127,11 +131,13 @@ final readonly class AnalysisRunner
 
     /**
      * A worker that lost its run has no status to write: the run is the new worker's.
+     *
+     * @param array<string, string> $parameters
      */
-    private function fail(AnalysisRun $run, string $message, bool $retryLater): void
+    private function fail(AnalysisRun $run, string $message, bool $retryLater, array $parameters = []): void
     {
         try {
-            $this->runs->fail($run, $message, [], $retryLater);
+            $this->runs->fail($run, $message, $parameters, $retryLater);
         } catch (AnalysisRunLost) {
         }
     }

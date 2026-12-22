@@ -18,7 +18,9 @@ use CatalogAssistant\Model\AnalysisQuestion;
 use CatalogAssistant\Model\AnalysisQuestionQuery;
 use CatalogAssistant\Model\AnalysisSeries;
 use CatalogAssistant\Model\AnalysisSeriesQuery;
+use CatalogAssistant\Recognition\DepositFile;
 use CatalogAssistant\Recognition\HeaderNormalizer;
+use CatalogAssistant\Recognition\SupplierRecognizer;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
 use Propel\Runtime\ActiveQuery\Criteria;
 
@@ -97,24 +99,32 @@ final readonly class SeriesRepository
     /**
      * The series still open for a model proposed from an unknown deposit, found by the headers of its main file, the latest one.
      *
-     * @param list<list<string>> $headersOfFiles the headers of each file of the deposit
+     * @param list<DepositFile> $files the files of the deposit, with their headers
      */
-    public function openIdOfProposedHeaders(array $headersOfFiles): ?int
+    public function openIdOfProposedFiles(array $files): ?int
     {
         $normalizer = new HeaderNormalizer();
+        $recognizer = new SupplierRecognizer($normalizer);
         $normalise = static function (array $headers) use ($normalizer): array {
             $set = $normalizer->normalizeAll(array_map('strval', $headers));
             sort($set);
 
             return $set;
         };
-        $deposited = array_map($normalise, $headersOfFiles);
+        $deposited = array_map(static fn (DepositFile $file): array => $normalise($file->headers), $files);
 
         foreach (AnalysisSeriesQuery::create()->filterBySupplierModelId(null, Criteria::ISNULL)->filterByStatus(Series::OPEN)->orderById(Criteria::DESC)->find() as $row) {
             $proposed = null === $row->getProposedModel() ? null : $this->decode($row->getProposedModel());
             $headers = $proposed['recognition']['headers'] ?? null;
 
-            if (\is_array($headers) && [] !== $headers && \in_array($normalise($headers), $deposited, true)) {
+            if (!\is_array($headers) || [] === $headers) {
+                continue;
+            }
+
+            $model = SupplierModelDefinition::fromArray($proposed);
+
+            // The columns every file of a group holds are too few to be found by equality: a file of anyone may hold them.
+            if ($recognizer->standsForAGroup($model) ? $recognizer->holdsTheGroup($model, $files) : \in_array($normalise($headers), $deposited, true)) {
                 return $row->getId();
             }
         }

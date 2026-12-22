@@ -1,0 +1,39 @@
+{# What the analysis created without asking, read before the import. Takes "creations" (see CreationsPresenter). #}
+{% set domain = 'catalogassistant.bo.default-twig' %}
+{% if creations.total > 0 %}
+    <section class="card mb-3 border-warning" data-testid="catalog-assistant-creations">
+        <h2 class="card-header h6 mb-0" data-testid="catalog-assistant-creations-title">{{ 'Created without a question (%count%)'|trans({'%count%': creations.total}, domain) }}</h2>
+        <div class="card-body pb-2">
+            <p class="small text-body-secondary mb-0">{{ 'There were more questions than a series asks. The import will create these in your shop without your confirmation; the sheets concerned are marked "to review".'|trans({}, domain) }}</p>
+        </div>
+        <div class="table-responsive" style="max-height: 20rem">
+            <table class="table table-sm align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th scope="col">{{ 'What will be created'|trans({}, domain) }}</th>
+                        <th scope="col">{{ 'Column of the file'|trans({}, domain) }}</th>
+                        <th scope="col">{{ 'Lines'|trans({}, domain) }}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in creations.items %}
+                        <tr data-testid="catalog-assistant-creation">
+                            <td class="text-break">
+                                {% if item.kind == 'value' %}
+                                    {{ 'Value "%value%" of the attribute "%attribute%"'|trans({'%value%': item.name, '%attribute%': item.attribute}, domain) }}
+                                {% else %}
+                                    {{ 'Category "%value%"'|trans({'%value%': item.name}, domain) }}
+                                {% endif %}
+                            </td>
+                            <td class="text-break">{{ item.column }}</td>
+                            <td>{{ item.rows }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if creations.total > creations.items|length %}
+            <p class="card-footer small mb-0" data-testid="catalog-assistant-creations-more">{{ 'And %count% more, not listed here.'|trans({'%count%': creations.total - creations.items|length}, domain) }}</p>
+        {% endif %}
+    </section>
+{% endif %}
