@@ -206,6 +206,7 @@ return [
     'Files of the supplier' => 'Files of the supplier',
     'From 1 to %max% files, .csv, .tsv, .txt or .xlsx, at most %file% MB each and %total% MB together.' => 'From 1 to %max% files, .csv, .tsv, .txt or .xlsx, at most %file% MB each and %total% MB together.',
     'Supplier' => 'Supplier',
+    'Choose a supplier' => 'Choose a supplier',
     'A new supplier' => 'A new supplier',
     'Name of the new supplier' => 'Name of the new supplier',
     'Used only when "A new supplier" is chosen above.' => 'Used only when "A new supplier" is chosen above.',

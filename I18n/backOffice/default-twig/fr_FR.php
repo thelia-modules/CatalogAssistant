@@ -206,6 +206,7 @@ return [
     'Files of the supplier' => 'Fichiers du fournisseur',
     'From 1 to %max% files, .csv, .tsv, .txt or .xlsx, at most %file% MB each and %total% MB together.' => 'De 1 à %max% fichiers .csv, .tsv, .txt ou .xlsx, de %file% Mo au plus chacun et %total% Mo au plus ensemble.',
     'Supplier' => 'Fournisseur',
+    'Choose a supplier' => 'Choisissez un fournisseur',
     'A new supplier' => 'Un nouveau fournisseur',
     'Name of the new supplier' => 'Nom du nouveau fournisseur',
     'Used only when "A new supplier" is chosen above.' => 'Utilisé seulement si « Un nouveau fournisseur » est choisi ci-dessus.',
