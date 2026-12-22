@@ -16,6 +16,8 @@ namespace CatalogAssistant\Deposit;
 
 use CatalogAssistant\Analysis\Run\AnalysisRunRepository;
 use CatalogAssistant\Analysis\Run\AnalysisStatus;
+use CatalogAssistant\Deposit\Run\ImportRunRepository;
+use CatalogAssistant\Deposit\Run\ImportRunStatus;
 use CatalogAssistant\FeatureReference\Run\FeatureRunRepository;
 use CatalogAssistant\Model\Deposit as DepositRow;
 use CatalogAssistant\Model\DepositQuery;
@@ -81,9 +83,9 @@ final readonly class DepositRepository
     }
 
     /**
-     * A deposit is busy while something works on its files: an analysis or a preparation of the feature reference that
-     * waits, or runs with a worker still beating (a run that says it runs and has not beaten for too long lost its worker
-     * and holds nothing), an import that waits or runs, or an import that claimed the deposit a moment ago and has not
+     * A deposit is busy while something works on its files: an analysis, a preparation of the feature reference or the
+     * preparation of a simulation or of an import that waits, or runs with a worker still beating (a run that says it runs
+     * and has not beaten for too long lost its worker and holds nothing), an import that waits or runs, or an import that claimed the deposit a moment ago and has not
      * recorded its job yet.
      */
     public function isBusy(int $id): bool
@@ -94,6 +96,7 @@ final readonly class DepositRepository
             .' AND (`status` = :queued OR (`status` = :running AND `heartbeat_at` IS NOT NULL AND `heartbeat_at` >= :analysis_limit)))'
             .' OR EXISTS(SELECT 1 FROM `catalog_assistant_feature_run` WHERE `deposit_id` = :deposit'
             .' AND (`status` = :queued OR (`status` = :running AND `heartbeat_at` IS NOT NULL AND `heartbeat_at` >= :feature_limit)))'
+            .' OR '.self::livingPreparation()
             .' OR EXISTS(SELECT 1 FROM `catalog_assistant_deposit` AS `deposit`'
             .' INNER JOIN `csv_importer_job` AS `job` ON `job`.`id` = `deposit`.`import_job_id`'
             .' WHERE `deposit`.`id` = :deposit AND `job`.`status` IN (:queued, :running))'
@@ -106,6 +109,7 @@ final readonly class DepositRepository
             'running' => JobStatus::Running->value,
             'analysis_limit' => AnalysisRunRepository::staleLimit(),
             'feature_limit' => FeatureRunRepository::staleLimit(),
+            'preparation_limit' => ImportRunRepository::staleLimit(),
             'claimed' => self::IMPORT_CLAIMED,
             'claim_limit' => (new \DateTimeImmutable())->modify('-'.DepositImport::CLAIM_LIFETIME_SECONDS.' seconds')->format('Y-m-d H:i:s'),
         ]);
@@ -238,15 +242,39 @@ final readonly class DepositRepository
     }
 
     /**
-     * Whether a work that reads the files holds them: a mark younger than the limit. An older mark is the one of a
-     * process that was killed, and holds nothing.
+     * Whether a work that reads the files holds them: a mark younger than the limit, or a preparation of a simulation or
+     * of an import that waits (however long the queue is) or runs. An older mark is the one of a process that was
+     * killed, and so is a fresher one when the last preparation is taken for lost: they hold nothing.
      */
     public function filesAreBeingRead(int $id): bool
     {
-        $statement = Propel::getConnection()->prepare('SELECT EXISTS(SELECT 1 FROM `catalog_assistant_deposit` WHERE `id` = ? AND `files_held_at` IS NOT NULL AND `files_held_at` >= ?)');
-        $statement->execute([$id, self::filesHeldLimit()]);
+        $statement = Propel::getConnection()->prepare(
+            'SELECT (EXISTS(SELECT 1 FROM `catalog_assistant_deposit` WHERE `id` = :deposit AND `files_held_at` IS NOT NULL AND `files_held_at` >= :held_limit)'
+            .' AND NOT '.self::lostPreparation().')'
+            .' OR '.self::livingPreparation(),
+        );
+        $statement->execute([
+            'deposit' => $id,
+            'held_limit' => self::filesHeldLimit(),
+            'queued' => ImportRunStatus::Queued->value,
+            'running' => ImportRunStatus::Running->value,
+            'preparation_limit' => ImportRunRepository::staleLimit(),
+        ]);
 
         return 1 === (int) $statement->fetchColumn();
+    }
+
+    private static function lostPreparation(): string
+    {
+        return 'EXISTS(SELECT 1 FROM `catalog_assistant_import_run` AS `latest` WHERE `latest`.`id` ='
+            .' (SELECT MAX(`id`) FROM `catalog_assistant_import_run` WHERE `deposit_id` = :deposit)'
+            .' AND `latest`.`status` = :running AND (`latest`.`heartbeat_at` IS NULL OR `latest`.`heartbeat_at` < :preparation_limit))';
+    }
+
+    private static function livingPreparation(): string
+    {
+        return 'EXISTS(SELECT 1 FROM `catalog_assistant_import_run` WHERE `deposit_id` = :deposit'
+            .' AND (`status` = :queued OR (`status` = :running AND `heartbeat_at` IS NOT NULL AND `heartbeat_at` >= :preparation_limit)))';
     }
 
     public static function filesHeldLimit(): string

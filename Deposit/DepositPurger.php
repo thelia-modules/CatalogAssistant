@@ -44,14 +44,28 @@ final readonly class DepositPurger
         $removed = 0;
 
         foreach ($this->deposits->createdBefore($limit) as $deposit) {
-            if ($this->deposits->isBusy($deposit->id)) {
+            try {
+                $removed += $this->deposits->underLock($deposit->id, fn (Deposit $held): int => $this->discardUnlessBusy($held->id));
+            } catch (DepositRefused) {
+                // Removed by someone else meanwhile: there is nothing left to purge
                 continue;
             }
-
-            $this->store->discard($deposit->id);
-            ++$removed;
         }
 
         return $removed;
+    }
+
+    /**
+     * Told under the lock of the deposit: what starts to work on it takes the same lock first.
+     */
+    private function discardUnlessBusy(int $depositId): int
+    {
+        if ($this->deposits->isBusy($depositId)) {
+            return 0;
+        }
+
+        $this->store->discard($depositId);
+
+        return 1;
     }
 }

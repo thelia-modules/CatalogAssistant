@@ -110,6 +110,14 @@ final class DepositReadErrorsTest extends DepositScreenTestCase
         };
     }
 
+    private function preparationError(int $depositId): string
+    {
+        $error = $this->get('/admin/catalog-assistant/deposit/'.$depositId)->filter('[data-testid="catalog-assistant-deposit-preparation-error"]');
+        self::assertResponseIsSuccessful();
+
+        return 0 === $error->count() ? '' : $error->text();
+    }
+
     private function flash(): string
     {
         return implode(' ', $this->client->getCrawler()->filter('[data-testid="bo-flash-error"]')->each(static fn (Crawler $node): string => $node->text()));
@@ -124,11 +132,10 @@ final class DepositReadErrorsTest extends DepositScreenTestCase
         $this->breakTheFile($this->pathOfFile($id, 0), $how);
 
         $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $token]);
+        self::assertResponseRedirects('/admin/catalog-assistant/deposit/'.$id);
+        $this->runQueuedDepositPreparation();
 
-        self::assertResponseRedirects('/admin/catalog-assistant/deposit/'.$id, null, 'a message, not a page of error');
-        $this->client->followRedirect();
-        self::assertResponseIsSuccessful();
-        self::assertNotSame('', $this->flash(), 'the merchant is told');
+        self::assertNotSame('', $this->preparationError($id), 'the merchant is told, on the page');
         self::assertSame([], $this->starter->started, 'no job was started');
         self::assertNull(DepositQuery::create()->findPk($id)->getSimulationJobId());
     }
@@ -140,45 +147,49 @@ final class DepositReadErrorsTest extends DepositScreenTestCase
         $id = $this->depositOfWorkbook();
         $token = $this->token();
 
-        $this->post('/admin/catalog-assistant/deposit/'.$id.'/simulate', ['_token' => $token]);
-        $this->client->followRedirect();
-        self::assertCount(1, $this->starter->started, $this->flash());
+        $this->simulate($id);
+        self::assertCount(1, $this->starter->started);
         $this->finish($this->jobOf($id, 'SimulationJobId'));
         $this->breakTheFile($this->pathOfFile($id, 0), $how);
 
         $this->post('/admin/catalog-assistant/deposit/'.$id.'/import', ['_token' => $token, 'confirm' => '1']);
 
         self::assertResponseRedirects('/admin/catalog-assistant/deposit/'.$id);
-        $this->client->followRedirect();
-        self::assertResponseIsSuccessful();
-        self::assertNotSame('', $this->flash());
+        $this->runQueuedDepositPreparation();
+
+        self::assertNotSame('', $this->preparationError($id));
         self::assertCount(1, $this->starter->started, 'no import was started');
         self::assertNull(DepositQuery::create()->findPk($id)->getImportJobId());
     }
 
-    public function testTheSimulationAndTheImportKeepWorkingWhenTheMerchantLeavesAndWhateverTheTimeLimit(): void
+    public function testThePreparationKeepsWorkingWhenTheMerchantLeavesAndWhateverTheTimeLimit(): void
     {
         $this->loginAs($this->factory->admin());
         $id = $this->depositOfWorkbook();
         $token = $this->token();
+        $limit = (string) \ini_get('max_execution_time');
+        $abort = ignore_user_abort();
 
-        foreach ([['simulate', []], ['import', ['confirm' => '1']]] as [$action, $extra]) {
-            ignore_user_abort(false);
-            set_time_limit(30);
-            self::assertSame(0, ignore_user_abort(), 'the test starts from the default of the server');
-            self::assertSame('30', \ini_get('max_execution_time'));
+        try {
+            foreach ([['simulate', []], ['import', ['confirm' => '1']]] as [$action, $extra]) {
+                $this->post('/admin/catalog-assistant/deposit/'.$id.'/'.$action, ['_token' => $token] + $extra);
 
-            $this->post('/admin/catalog-assistant/deposit/'.$id.'/'.$action, ['_token' => $token] + $extra);
+                // Without a queue the worker is the request itself: it starts from the limits of the server
+                ignore_user_abort(false);
+                set_time_limit(30);
+                $this->runQueuedDepositPreparation();
 
-            self::assertSame(1, ignore_user_abort(), $action.' goes on when the merchant closes the page');
-            self::assertSame('0', \ini_get('max_execution_time'), $action.' has no time limit');
+                self::assertSame(1, ignore_user_abort(), $action.' goes on when the merchant closes the page');
+                self::assertSame('0', \ini_get('max_execution_time'), $action.' has no time limit');
 
-            if ('simulate' === $action) {
-                $this->finish($this->jobOf($id, 'SimulationJobId'));
+                if ('simulate' === $action) {
+                    $this->finish($this->jobOf($id, 'SimulationJobId'));
+                }
             }
+        } finally {
+            set_time_limit((int) $limit);
+            ignore_user_abort((bool) $abort);
         }
-
-        ignore_user_abort(false);
     }
 
     public function testAnAnalysisOfAFileThatVanishedEndsWithAMessageAndNoCall(): void

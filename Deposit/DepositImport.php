@@ -29,6 +29,9 @@ use CsvImporter\Model\CsvImporterJob;
  * Simulates and imports a deposit through CsvImporter. The import reads the same files as the simulation: the work
  * file is merged again from the files of the deposit, which the launch of a simulation consumes, and the import is
  * refused when what the merchant saw in the simulation is no longer what would be imported.
+ *
+ * The checks a request makes read no file. The simulation and the import themselves take as long as the files are
+ * long: a worker makes them, and tells it is alive through the beat it is given.
  */
 final readonly class DepositImport
 {
@@ -53,62 +56,61 @@ final readonly class DepositImport
     }
 
     /**
-     * @return array{job: CsvImporterJob, started: bool}
-     *
-     * @throws DepositRefused
-     * @throws InvalidSupplierModel when the deposit has no supplier model yet, or the model cannot be imported
+     * @throws InvalidSupplierModel when the deposit has no supplier model yet
      */
-    public function simulate(int $depositId, ?int $adminId): array
+    public function assertCanSimulate(Deposit $deposit): void
     {
-        // The files are held (a short mark, no transaction) while they are merged: no file is added or taken out meanwhile
-        $deposit = $this->deposits->holdFiles($depositId);
-
-        try {
-            $model = $this->modelOf($deposit);
-            $fingerprint = $this->fingerprint($deposit, $model);
-            $built = $this->merge($deposit, $model);
-            $launched = $this->launch($built, $model, true, $adminId);
-            $this->deposits->recordSimulation($deposit->id, (int) $launched['job']->getId(), $fingerprint, new \DateTimeImmutable());
-        } finally {
-            // Once recorded, the simulation keeps the files shut; a failure gives them back
-            $this->deposits->releaseFiles($deposit->id);
-        }
-
-        return $launched;
+        $this->modelOf($deposit);
     }
 
     /**
+     * @throws DepositRefused
+     * @throws InvalidSupplierModel
+     */
+    public function assertCanImport(Deposit $deposit): void
+    {
+        $this->modelOf($deposit);
+        $this->simulationOf($deposit);
+        $this->assertNotImported($deposit);
+    }
+
+    /**
+     * @param \Closure(bool=): void $beat
+     *
+     * @return array{job: CsvImporterJob, started: bool}
+     *
+     * @throws DepositRefused
+     * @throws InvalidSupplierModel when the model cannot be imported
+     */
+    public function simulate(Deposit $deposit, ?int $adminId, \Closure $beat): array
+    {
+        $model = $this->modelOf($deposit);
+        $fingerprint = $this->fingerprint($deposit, $model, $beat);
+
+        return $this->launch($this->merge($deposit, $model, $beat), $model, true, $adminId, $beat, function (CsvImporterJob $job) use ($deposit, $fingerprint): void {
+            $this->deposits->recordSimulation($deposit->id, (int) $job->getId(), $fingerprint, new \DateTimeImmutable());
+        });
+    }
+
+    /**
+     * The deposit was claimed by the request that asked for the import.
+     *
+     * @param \Closure(bool=): void $beat
+     *
      * @return array{job: CsvImporterJob, started: bool}
      *
      * @throws DepositRefused
      * @throws InvalidSupplierModel
      */
-    public function import(int $depositId, ?int $adminId): array
+    public function import(Deposit $deposit, ?int $adminId, \Closure $beat): array
     {
-        // Checked and claimed under the lock of the deposit (short), then merged: a claimed deposit takes no more file
-        [$deposit, $model] = $this->deposits->underLock($depositId, function (Deposit $held): array {
-            $model = $this->modelOf($held);
-            $this->assertSimulatedAndUnchanged($held, $model);
-            $this->assertNotImported($held);
+        $model = $this->modelOf($deposit);
+        $this->assertUnchangedSinceSimulation($deposit, $model, $beat);
 
-            if (!$this->deposits->claimImport($held->id, $held->importJobId, $held->importStarting ? $held->updatedAt : null)) {
-                throw new DepositRefused('The import of this deposit has already started');
-            }
-
-            return [$held, $model];
+        // A worker stopped while the job is handed over leaves a deposit that knows it: it is never imported twice
+        return $this->launch($this->merge($deposit, $model, $beat), $model, false, $adminId, $beat, function (CsvImporterJob $job) use ($deposit): void {
+            $this->deposits->recordImport($deposit->id, (int) $job->getId());
         });
-
-        try {
-            $launched = $this->launch($this->merge($deposit, $model), $model, false, $adminId);
-        } catch (\Throwable $failure) {
-            $this->deposits->releaseImport($deposit->id, $deposit->importJobId);
-
-            throw $failure;
-        }
-
-        $this->deposits->recordImport($deposit->id, (int) $launched['job']->getId());
-
-        return $launched;
     }
 
     /**
@@ -124,9 +126,11 @@ final readonly class DepositImport
     }
 
     /**
+     * The simulation the merchant saw, when an import can follow it.
+     *
      * @throws DepositRefused
      */
-    private function assertSimulatedAndUnchanged(Deposit $deposit, SupplierModelDefinition $model): void
+    private function simulationOf(Deposit $deposit): CsvImporterJob
     {
         $simulation = null === $deposit->simulationJobId || null === $deposit->simulationFingerprint ? null : $this->jobs->find($deposit->simulationJobId);
 
@@ -144,7 +148,19 @@ final readonly class DepositImport
             throw new DepositRefused('The simulation is too old: simulate again');
         }
 
-        if (!hash_equals((string) $deposit->simulationFingerprint, $this->fingerprint($deposit, $model))) {
+        return $simulation;
+    }
+
+    /**
+     * @param \Closure(bool=): void $beat
+     *
+     * @throws DepositRefused
+     */
+    private function assertUnchangedSinceSimulation(Deposit $deposit, SupplierModelDefinition $model, \Closure $beat): void
+    {
+        $simulation = $this->simulationOf($deposit);
+
+        if (!hash_equals((string) $deposit->simulationFingerprint, $this->fingerprint($deposit, $model, $beat))) {
             throw new DepositRefused('The files or the supplier model changed since the simulation: simulate again');
         }
 
@@ -173,13 +189,16 @@ final readonly class DepositImport
      * What the simulation shows is the merge of these files by this model: the hash of the content the files hold now,
      * in the order of the deposit, then the model as a merchant could have edited it.
      *
+     * @param \Closure(bool=): void $beat
+     *
      * @throws DepositRefused
      */
-    private function fingerprint(Deposit $deposit, SupplierModelDefinition $model): string
+    private function fingerprint(Deposit $deposit, SupplierModelDefinition $model, \Closure $beat): string
     {
         $hashes = '';
 
         foreach ($deposit->files as $file) {
+            $beat();
             $hash = is_file($file->path) && !is_link($file->path) ? hash_file('sha256', $file->path) : false;
 
             if (false === $hash) {
@@ -192,7 +211,7 @@ final readonly class DepositImport
         return hash('sha256', $hashes.json_encode($model->toArray(), \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_PRESERVE_ZERO_FRACTION));
     }
 
-    private function merge(Deposit $deposit, SupplierModelDefinition $model): BuiltDeposit
+    private function merge(Deposit $deposit, SupplierModelDefinition $model, \Closure $beat): BuiltDeposit
     {
         $names = [];
 
@@ -200,19 +219,27 @@ final readonly class DepositImport
             $names[$file->path] = $file->name;
         }
 
-        $built = $this->builder->build($model, $deposit->paths(), [], $names);
+        $built = $this->builder->build($model, $deposit->paths(), [], $names, $beat);
         $this->collisions?->remember($model, $deposit->paths(), $built->report);
 
         return $built;
     }
 
     /**
+     * The beat made just before the job is created is the last moment a preparation taken over stops: from there the
+     * preparation is fresh for longer than the launch takes.
+     *
+     * @param \Closure(bool=): void          $beat
+     * @param \Closure(CsvImporterJob): void $record
+     *
      * @return array{job: CsvImporterJob, started: bool}
      */
-    private function launch(BuiltDeposit $built, SupplierModelDefinition $model, bool $dryRun, ?int $adminId): array
+    private function launch(BuiltDeposit $built, SupplierModelDefinition $model, bool $dryRun, ?int $adminId, \Closure $beat, \Closure $record): array
     {
         try {
-            return $this->launcher->launch($model, $built->path, $dryRun, $adminId, $built->report->columns);
+            $beat(true);
+
+            return $this->launcher->launch($model, $built->path, $dryRun, $adminId, $built->report->columns, $record);
         } catch (\Throwable $failure) {
             @unlink($built->path);
 

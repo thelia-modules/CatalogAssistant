@@ -41,6 +41,8 @@ final readonly class DepositMerger
      */
     private const ORIGIN_PREFIX = "\0";
 
+    private const ROWS_PER_BEAT = 1000;
+
     public function __construct(
         private WorkTable $table,
         private WorkSourceOpener $opener,
@@ -48,9 +50,10 @@ final readonly class DepositMerger
     }
 
     /**
-     * @param list<DepositSource> $sources
+     * @param list<DepositSource>   $sources
+     * @param \Closure(): void|null $beat    called for each file and every few rows
      */
-    public function merge(string $batch, string $joinKey, array $sources, ?string $decimalSeparator = null): MergeReport
+    public function merge(string $batch, string $joinKey, array $sources, ?string $decimalSeparator = null, ?\Closure $beat = null): MergeReport
     {
         $report = new MergeReport();
         $report->addColumn($joinKey);
@@ -62,13 +65,13 @@ final readonly class DepositMerger
         }
 
         if ($this->hasLongFile($sources)) {
-            $this->collectOwners($joinKey, $sources, $decimalSeparator, $owners);
+            $this->collectOwners($joinKey, $sources, $decimalSeparator, $owners, $beat);
         }
 
         $labels = array_map(static fn (DepositSource $source): string => $source->label(), $sources);
 
         foreach ($sources as $index => $source) {
-            $this->mergeFile($batch, $joinKey, $source, $index, $labels, $report, $decimalSeparator, $owners);
+            $this->mergeFile($batch, $joinKey, $source, $index, $labels, $report, $decimalSeparator, $owners, $beat);
         }
 
         return $report;
@@ -95,7 +98,7 @@ final readonly class DepositMerger
      * @param list<DepositSource>          $sources
      * @param array<string, DepositSource> $owners  column => the first file that gives it
      */
-    private function collectOwners(string $joinKey, array $sources, ?string $decimalSeparator, array &$owners): void
+    private function collectOwners(string $joinKey, array $sources, ?string $decimalSeparator, array &$owners, ?\Closure $beat): void
     {
         foreach ($sources as $source) {
             $definition = $source->definition;
@@ -103,6 +106,8 @@ final readonly class DepositMerger
             if (FileLayout::Long === $definition->layout) {
                 continue;
             }
+
+            null === $beat || $beat();
 
             foreach ($this->opener->open($source->path, $definition->sheet, $decimalSeparator, $definition->headerLines)->headers() as $header) {
                 if ($header !== $definition->key) {
@@ -116,8 +121,9 @@ final readonly class DepositMerger
      * @param list<string>                 $labels the name of every file, by position in the merge
      * @param array<string, DepositSource> $owners column => the first file that gives it
      */
-    private function mergeFile(string $batch, string $joinKey, DepositSource $source, int $index, array $labels, MergeReport $report, ?string $decimalSeparator, array &$owners): void
+    private function mergeFile(string $batch, string $joinKey, DepositSource $source, int $index, array $labels, MergeReport $report, ?string $decimalSeparator, array &$owners, ?\Closure $beat): void
     {
+        null === $beat || $beat();
         $definition = $source->definition;
         $reader = $this->opener->open($source->path, $definition->sheet, $decimalSeparator, $definition->headerLines);
         $headers = $reader->headers();
@@ -153,7 +159,9 @@ final readonly class DepositMerger
         $firstLine = true;
 
         foreach ($reader->rows() as $row) {
-            ++$report->rowsRead;
+            if (0 === ++$report->rowsRead % self::ROWS_PER_BEAT && null !== $beat) {
+                $beat();
+            }
 
             if (null !== $row->problem) {
                 ++$report->rowsUnreadable;

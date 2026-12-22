@@ -1,0 +1,31 @@
+{# What the import will create, as the finished simulation reported it. Takes "creations" (see SimulationCreations). #}
+{% set domain = 'catalogassistant.bo.default-twig' %}
+{% if creations.total > 0 %}
+    <section class="card mb-3 border-warning" data-testid="catalog-assistant-simulation-creations">
+        <h3 class="card-header h6 mb-0" data-testid="catalog-assistant-simulation-creations-title">{{ 'The import will create (%count%)'|trans({'%count%': creations.total}, domain) }}</h3>
+        <div class="card-body pb-2">
+            <p class="small text-body-secondary mb-0">{{ 'The simulation reports that the import will create these in your shop. Nothing is written yet.'|trans({}, domain) }}</p>
+        </div>
+        <div class="table-responsive" style="max-height: 20rem">
+            <table class="table table-sm align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th scope="col">{{ 'Kind'|trans({}, domain) }}</th>
+                        <th scope="col">{{ 'What will be created'|trans({}, domain) }}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in creations.items %}
+                        <tr data-testid="catalog-assistant-simulation-creation">
+                            <td>{{ item.kind }}</td>
+                            <td class="text-break">{{ item.name }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if creations.total > creations.items|length %}
+            <p class="card-footer small mb-0" data-testid="catalog-assistant-simulation-creations-more">{{ 'And %count% more, not listed here.'|trans({'%count%': creations.total - creations.items|length}, domain) }}</p>
+        {% endif %}
+    </section>
+{% endif %}

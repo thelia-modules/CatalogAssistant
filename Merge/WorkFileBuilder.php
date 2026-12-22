@@ -43,10 +43,12 @@ final readonly class WorkFileBuilder
      * @param list<string>                                         $paths   the files of the deposit
      * @param array<string, \Closure(array<string, string>): bool> $filters by role of file: false leaves the row out
      * @param array<string, string>                                $names   the name a file is known by, by path: the name patterns of the model are matched against it, and a file not listed is matched by its own name
+     * @param \Closure(): void|null                                $beat    called between the steps of the work, so that a long one can tell it is alive
      */
-    public function build(SupplierModelDefinition $model, array $paths, array $filters = [], array $names = []): BuiltDeposit
+    public function build(SupplierModelDefinition $model, array $paths, array $filters = [], array $names = [], ?\Closure $beat = null): BuiltDeposit
     {
         $sources = [];
+        $read = [];
 
         foreach ($model->files as $definition) {
             $matching = array_values(array_filter($paths, static fn (string $path): bool => null === $definition->pattern || SupplierRecognizer::matches($definition->pattern, $names[$path] ?? $path)));
@@ -56,6 +58,7 @@ final readonly class WorkFileBuilder
             }
 
             foreach ($matching as $path) {
+                $read[$path] = true;
                 $sources[] = new DepositSource($path, $definition, $filters[$definition->role] ?? null, $names[$path] ?? null);
             }
         }
@@ -63,7 +66,14 @@ final readonly class WorkFileBuilder
         $batch = $this->table->newBatch();
 
         try {
-            $report = $this->merger->merge($batch, $model->joinKey, $sources, $model->decimalSeparator);
+            $report = $this->merger->merge($batch, $model->joinKey, $sources, $model->decimalSeparator, $beat);
+
+            foreach ($paths as $path) {
+                if (!isset($read[$path])) {
+                    $report->addUnmatchedFile($names[$path] ?? basename($path));
+                }
+            }
+
             $computed = $this->computedColumns($model);
 
             if ([] !== $computed) {
@@ -75,7 +85,7 @@ final readonly class WorkFileBuilder
             }
 
             $path = $this->store->pathFor($batch);
-            $exported = $this->table->export($batch, $path, $report->columns, $model->joinKey, $computed);
+            $exported = $this->table->export($batch, $path, $report->columns, $model->joinKey, $computed, $beat);
         } finally {
             $this->table->purge($batch);
         }

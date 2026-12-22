@@ -17,12 +17,18 @@ namespace CatalogAssistant\Admin\Presenter;
 use CatalogAssistant\Analysis\Run\AnalysisLauncher;
 use CatalogAssistant\Analysis\Run\AnalysisProgress;
 use CatalogAssistant\Deposit\Deposit;
+use CatalogAssistant\Deposit\Run\DepositImportRunner;
+use CatalogAssistant\Deposit\Run\ImportRunProgress;
+use CatalogAssistant\Deposit\Run\ImportRunRepository;
+use CatalogAssistant\Deposit\Run\ImportRunStatus;
+use CatalogAssistant\Import\SimulationCreations;
 use CatalogAssistant\Merge\CollisionStore;
 use CatalogAssistant\Model\AnalysisRunQuery;
 use CatalogAssistant\Profile\WeightUnit;
 use CatalogAssistant\Recognition\DepositFile;
 use CatalogAssistant\Recognition\SupplierRecognizer;
 use CatalogAssistant\Supplier\SupplierModelRepository;
+use CsvImporter\Admin\ReportPresenter;
 use CsvImporter\Job\ImportJobRepository;
 use CsvImporter\Job\JobStatus;
 use CsvImporter\Model\CsvImporterJob;
@@ -43,6 +49,11 @@ final readonly class DepositPresenter
 
     public const CONSOLE_COMMAND = 'bin/console messenger:consume async_heavy';
 
+    /**
+     * The files of the deposit that no file of the model reads: a few are named, the others counted.
+     */
+    public const MAX_UNMATCHED_SHOWN = 20;
+
     public function __construct(
         private SupplierModelRepository $models,
         private SupplierRecognizer $recognizer,
@@ -50,6 +61,10 @@ final readonly class DepositPresenter
         private ImportJobRepository $jobs,
         private CollisionStore $collisions,
         private WeightUnit $weightUnit,
+        private ImportRunRepository $preparations,
+        private DepositFeedback $feedback,
+        private CreationsPresenter $creations,
+        private SimulationCreations $simulationCreations,
     ) {
     }
 
@@ -62,7 +77,9 @@ final readonly class DepositPresenter
         $analysis = $this->analysis($deposit);
         $simulation = $this->job($deposit->simulationJobId);
         $import = $this->job($deposit->importJobId);
-        $moving = 'queued' === ($analysis['status'] ?? null) || 'running' === ($analysis['status'] ?? null)
+        $preparation = $this->preparation($deposit);
+        $unmatched = null === $model ? [] : $this->collisions->recallUnmatchedFiles($model, $deposit->paths());
+        $moving = ($preparation['living'] ?? false) || 'queued' === ($analysis['status'] ?? null) || 'running' === ($analysis['status'] ?? null)
             || $this->isMoving($simulation) || $this->isMoving($import) || $deposit->importStarting;
 
         return [
@@ -71,7 +88,11 @@ final readonly class DepositPresenter
             'model' => $model,
             'recognition' => $this->recognition($deposit),
             'analysis' => $analysis,
+            'preparation' => $preparation,
+            'unmatched_files' => \array_slice($unmatched, 0, self::MAX_UNMATCHED_SHOWN),
+            'unmatched_count' => \count($unmatched),
             'simulation' => $simulation,
+            'simulation_creations' => ($simulation['finished'] ?? false) ? $this->creationsOf($simulation['id']) : null,
             'import_job' => $import,
             'merge_collisions' => null === $model ? [] : array_map(static fn ($collision): array => $collision->toArray(), $this->collisions->recall($model, $deposit->paths())),
             'merge_repeated_references' => null === $model ? [] : array_map(static fn ($references): array => $references->toArray(), $this->collisions->recallRepeatedReferences($model, $deposit->paths())),
@@ -82,6 +103,65 @@ final readonly class DepositPresenter
             'refresh_round' => $moving && $round < self::MAX_REFRESH_ROUNDS ? $round + 1 : null,
             'max_refresh_round' => self::MAX_REFRESH_ROUNDS,
             'console_command' => self::CONSOLE_COMMAND,
+        ];
+    }
+
+    /**
+     * The kinds are named as the reports of CsvImporter name them.
+     *
+     * @return array{total: int, items: list<array{kind: string, name: string}>}
+     */
+    private function creationsOf(int $jobId): array
+    {
+        $creations = $this->simulationCreations->ofJob($jobId);
+        $creations['items'] = array_map(fn (array $item): array => ['kind' => $this->feedback->reason('kind.'.$item['kind'], [], ReportPresenter::DOMAIN), 'name' => $item['name']], $creations['items']);
+
+        return $creations;
+    }
+
+    /**
+     * The sentence of a preparation that failed, in the language of the page: the reason a supplier model is refused for
+     * is a sentence of the catalog too.
+     */
+    public function failureOf(ImportRunProgress $preparation): string
+    {
+        $domain = $preparation->errorDomain ?? DepositFeedback::DOMAIN;
+        $parameters = $preparation->errorParameters;
+
+        if (DepositImportRunner::MODEL_REFUSED === $preparation->error) {
+            $parameters['%reason%'] = $this->feedback->reason((string) ($parameters['%reason%'] ?? ''));
+        }
+
+        return $this->feedback->reason((string) $preparation->error, $parameters, $domain);
+    }
+
+    /**
+     * Where the last simulation or import asked stands, while the page has something to say about it.
+     *
+     * @return array{dry_run: bool, living: bool, queued: bool, stale: bool, not_started: bool, error: ?string, job_waiting: bool}|null
+     */
+    private function preparation(Deposit $deposit): ?array
+    {
+        $preparation = $this->preparations->latestOfDeposit($deposit->id);
+
+        if (null === $preparation) {
+            return null;
+        }
+
+        $age = null === $preparation->createdAt ? 0 : max(0, time() - $preparation->createdAt->getTimestamp());
+
+        $jobQueued = 'queued' === ($this->job($preparation->dryRun ? $deposit->simulationJobId : $deposit->importJobId)['status'] ?? null);
+        // The worker was lost once the job of the import was recorded: that job waits, and no second import can be asked
+        $importWaits = $preparation->stale && !$preparation->dryRun && $jobQueued;
+
+        return [
+            'dry_run' => $preparation->dryRun,
+            'living' => $preparation->isLiving(),
+            'queued' => ImportRunStatus::Queued->value === $preparation->status,
+            'stale' => $preparation->stale && !$importWaits,
+            'not_started' => ImportRunStatus::Queued->value === $preparation->status && $age > self::WAITING_SECONDS,
+            'error' => ImportRunStatus::Failed->value === $preparation->status ? $this->failureOf($preparation) : null,
+            'job_waiting' => $importWaits || (ImportRunStatus::Done->value === $preparation->status && !$preparation->jobStarted && $jobQueued),
         ];
     }
 
@@ -137,6 +217,7 @@ final readonly class DepositPresenter
             'outcome_status' => $outcome['status'] ?? null,
             'model_id' => $outcome['modelId'] ?? null,
             'series_id' => $outcome['seriesId'] ?? null,
+            'creations' => isset($outcome['seriesId']) ? $this->creations->ofSeries((int) $outcome['seriesId']) : ['total' => 0, 'items' => []],
             'candidates' => $outcome['candidates'] ?? [],
             'cost' => $outcome['cost'] ?? null,
             'requests' => $outcome['requests'] ?? null,

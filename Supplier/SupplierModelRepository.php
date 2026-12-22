@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace CatalogAssistant\Supplier;
 
 use CatalogAssistant\Analysis\Run\AnalysisRunRepository;
+use CatalogAssistant\Deposit\Run\ImportRunRepository;
 use CatalogAssistant\FeatureReference\Run\FeatureRunRepository;
 use CatalogAssistant\Model\Map\SupplierModelTableMap;
 use CatalogAssistant\Model\SupplierModel;
@@ -54,6 +55,16 @@ final readonly class SupplierModelRepository
             ->save();
 
         return $this->toDefinition($row);
+    }
+
+    /**
+     * Writes the profile of a model and nothing else: the model the caller holds may be older than the one stored, and
+     * a model removed since it was read stays removed.
+     */
+    public function linkProfile(int $id, int $profileId): void
+    {
+        SupplierModelQuery::create()->filterById($id)->update(['ProfileId' => $profileId]);
+        SupplierModelTableMap::clearInstancePool();
     }
 
     /**
@@ -181,7 +192,8 @@ final readonly class SupplierModelRepository
     }
 
     /**
-     * A model is in use while a writing run or an analysis run of one of its deposits waits or runs with a worker still
+     * A model is in use while a writing run, an analysis run or the preparation of a simulation or an import of one of
+     * its deposits waits or runs with a worker still
      * beating (a run that says it runs and has not beaten for too long lost its worker and holds nothing), or while an
      * import started from one of its deposits, or with its import profile, waits or runs.
      */
@@ -198,6 +210,10 @@ final readonly class SupplierModelRepository
             .' INNER JOIN `catalog_assistant_deposit` AS `deposit` ON `deposit`.`id` = `analysis`.`deposit_id`'
             .' WHERE `deposit`.`supplier_model_id` = :model'
             .' AND (`analysis`.`status` = :queued OR (`analysis`.`status` = :running AND `analysis`.`heartbeat_at` IS NOT NULL AND `analysis`.`heartbeat_at` >= :analysis_limit)))'
+            .' OR EXISTS(SELECT 1 FROM `catalog_assistant_import_run` AS `preparation`'
+            .' INNER JOIN `catalog_assistant_deposit` AS `deposit` ON `deposit`.`id` = `preparation`.`deposit_id`'
+            .' WHERE `deposit`.`supplier_model_id` = :model'
+            .' AND (`preparation`.`status` = :queued OR (`preparation`.`status` = :running AND `preparation`.`heartbeat_at` IS NOT NULL AND `preparation`.`heartbeat_at` >= :preparation_limit)))'
             .' OR EXISTS(SELECT 1 FROM `catalog_assistant_feature_run` WHERE `supplier_model_id` = :model'
             .' AND (`status` = :queued OR (`status` = :running AND `heartbeat_at` IS NOT NULL AND `heartbeat_at` >= :feature_limit)))'
             .' OR EXISTS(SELECT 1 FROM `catalog_assistant_deposit` AS `deposit`'
@@ -214,6 +230,7 @@ final readonly class SupplierModelRepository
             'writing_limit' => $writingLimit,
             'analysis_limit' => $analysisLimit,
             'feature_limit' => $featureLimit,
+            'preparation_limit' => ImportRunRepository::staleLimit(),
         ]);
 
         return 1 === (int) $statement->fetchColumn();
