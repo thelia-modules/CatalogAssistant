@@ -16,6 +16,7 @@ namespace CatalogAssistant\Tests\Integration;
 
 use CatalogAssistant\Fingerprint\FingerprintRepository;
 use CatalogAssistant\Import\ImportLauncher;
+use CatalogAssistant\Import\SimulationCreations;
 use CatalogAssistant\Merge\DepositMerger;
 use CatalogAssistant\Merge\ReaderFactoryWorkSourceOpener;
 use CatalogAssistant\Merge\WorkFileBuilder;
@@ -215,6 +216,19 @@ final class SupplierImportEndToEndTest extends IntegrationTestCase
         self::assertSame('Family not sold', json_decode((string) $this->lines($job, 'skipped')[0]->getMessage(), true)['parameters']['%reason']);
     }
 
+    public function testTheReportOfTheSimulationTellsEachThingTheImportWillCreateOnce(): void
+    {
+        $job = $this->import($this->model(), $this->deposit('a'), true);
+
+        $creations = (new SimulationCreations())->ofJob((int) $job->getId());
+
+        self::assertSame(\count($creations['items']), $creations['total']);
+        self::assertContains(['kind' => 'brand', 'name' => 'Acme'], $creations['items']);
+        self::assertContains('attribute', array_column($creations['items'], 'kind'));
+        self::assertContains('attribute value', array_column($creations['items'], 'kind'));
+        self::assertSame($creations['items'], array_values(array_unique($creations['items'], \SORT_REGULAR)));
+    }
+
     public function testTheImportCreatesTheProductMarksItsSheetAndKeepsTheFingerprintsOfWhatItWrote(): void
     {
         $job = $this->import($this->model(), $this->deposit('a'), false);
@@ -256,6 +270,42 @@ final class SupplierImportEndToEndTest extends IntegrationTestCase
 
         $warnings = array_map(static fn ($line): string => (string) $line->getMessage(), $this->lines($job, 'warning'));
         self::assertCount(3, array_filter($warnings, static fn (string $warning): bool => str_contains($warning, 'The field %field was kept') && str_contains($warning, 'manually edited')), 'each line of the product reads the refusal');
+    }
+
+    public function testATextWrittenBeforeAnyImportSurvivesAndAnEmptyOneFollowsTheFile(): void
+    {
+        $model = $this->model();
+        $this->import($model, $this->deposit('a'), false);
+        $product = $this->product();
+        $locale = Lang::getDefaultLanguage()->getLocale();
+        // as for a sheet the shop held before the module knew the supplier: no fingerprint
+        \CatalogAssistant\Model\FingerprintQuery::create()->filterByProductId($product->getId())->delete();
+        ProductI18nQuery::create()->filterById($product->getId())->filterByLocale($locale)->findOne()->setDescription('Cuir pleine fleur, cousu main')->save();
+        ProductTableMap::clearInstancePool();
+
+        foreach ([true, false] as $dryRun) {
+            $job = $this->import($model, $this->deposit($dryRun ? 'b' : 'c', 'Blouson cuir'), $dryRun);
+
+            self::assertSame('done', $job->getStatus(), (string) $job->getError());
+            $warnings = array_map(static fn ($line): string => (string) $line->getMessage(), $this->lines($job, 'warning'));
+            self::assertCount(3, array_filter($warnings, static fn (string $warning): bool => str_contains($warning, '"%field":"description') && str_contains($warning, 'already filled in the shop')), 'each line of the product says it');
+        }
+
+        ProductI18nQuery::create()->filterById($product->getId())->filterByLocale($locale)->findOne()->reload();
+        self::assertSame('Cuir pleine fleur, cousu main', $this->product()->getDescription());
+        self::assertNull((new FingerprintRepository())->find($product->getId(), null, 'description', null, $locale));
+
+        ProductI18nQuery::create()->filterById($product->getId())->filterByLocale($locale)->findOne()->setDescription('')->save();
+        ProductTableMap::clearInstancePool();
+
+        foreach (['d' => 'Blouson cuir', 'e' => 'Blouson cuir doublé'] as $tag => $description) {
+            $job = $this->import($model, $this->deposit($tag, $description), false);
+
+            self::assertSame([], $this->lines($job, 'warning'), 'the empty field is filled, then follows the file');
+            \Thelia\Model\Map\ProductI18nTableMap::clearInstancePool();
+            ProductTableMap::clearInstancePool();
+            self::assertStringContainsString($description, (string) $this->product()->getDescription());
+        }
     }
 
     private function correction(): SheetCorrection

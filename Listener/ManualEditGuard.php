@@ -20,6 +20,7 @@ use CatalogAssistant\Fingerprint\FingerprintRepository;
 use CatalogAssistant\Sheet\SheetStateRepository;
 use CatalogAssistant\Sheet\SheetStatus;
 use CatalogAssistant\Supplier\SupplierModelRepository;
+use CatalogAssistant\Writing\HtmlText;
 use CatalogAssistant\Writing\SheetTexts;
 use CatalogAssistant\Writing\ShopLanguages;
 use CatalogAssistant\Writing\TextColumns;
@@ -36,12 +37,21 @@ use Thelia\Model\ProductQuery;
  * is kept; before the next import overwrites one, the value in the database is compared with its fingerprint:
  * a different value was edited since, and the field is left alone. A text the assistant wrote is left alone too: the
  * file only gets the field back through a new writing, which the module asks for when the text of the file changed.
+ *
+ * A field the module never wrote has no fingerprint: what the shop holds in it was typed by someone, or came from
+ * elsewhere, and is kept. Only an empty one is filled from the file, and its fingerprint then lets it follow the file.
+ * A value the file gives as the shop already holds it is not announced by the import, so nothing is learned from it:
+ * the field is kept when the file changes.
  */
 final readonly class ManualEditGuard implements EventSubscriberInterface
 {
     public const GUARDED_FIELDS = ['title', 'chapo', 'description', 'meta_title', 'meta_description', 'meta_keywords', 'feature', 'category', 'brand', 'template'];
     public const REFUSAL = 'manually edited';
     public const WRITTEN_BY_THE_ASSISTANT = 'written by the assistant';
+    public const ALREADY_FILLED = 'already filled in the shop';
+
+    /** The fields whose value is HTML: an editor leaves an empty paragraph in a field emptied by hand */
+    private const HTML_FIELDS = ['chapo', 'description'];
 
     public function __construct(
         private FingerprintRepository $fingerprints,
@@ -79,6 +89,8 @@ final readonly class ManualEditGuard implements EventSubscriberInterface
             $refusal = self::REFUSAL;
         } elseif (FingerprintOrigin::Writing === $this->fingerprints->originOf($event->productId, $event->productSaleElementsId, $event->field, $event->name, $event->locale)) {
             $refusal = self::WRITTEN_BY_THE_ASSISTANT;
+        } elseif (null === $fingerprint && $this->isFilled($event->field, $event->storedValue) && !$this->imports->wasCreatedBy($event->productId, $event->jobId)) {
+            $refusal = self::ALREADY_FILLED;
         }
 
         if (null === $refusal) {
@@ -91,9 +103,19 @@ final readonly class ManualEditGuard implements EventSubscriberInterface
             $event->refuse($refusal);
         }
 
-        if (!$event->dryRun && \in_array($event->field, SheetTexts::FIELDS, true)) {
+        // Following the file needs what it last said, which only a fingerprint keeps: a field the module never wrote has none.
+        if (self::ALREADY_FILLED !== $refusal && !$event->dryRun && \in_array($event->field, SheetTexts::FIELDS, true)) {
             $this->followTheFile($event, $modelId);
         }
+    }
+
+    private function isFilled(string $field, ?string $value): bool
+    {
+        if (null === $value) {
+            return false;
+        }
+
+        return \in_array($field, self::HTML_FIELDS, true) ? !HtmlText::isBlank($value) : '' !== trim($value);
     }
 
     /**
@@ -142,6 +164,7 @@ final readonly class ManualEditGuard implements EventSubscriberInterface
         }
 
         if ($event->productCreated) {
+            $this->imports->noteCreated($event->productId, $event->jobId);
             $this->sheets->set($event->productId, SheetStatus::Imported, null, $modelId);
             ProductQuery::create()->filterById($event->productId)->update(['Visible' => 0]);
             ProductTableMap::clearInstancePool();
