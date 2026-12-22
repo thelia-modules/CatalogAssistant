@@ -99,9 +99,9 @@ final class ManualEditGuardTest extends IntegrationTestCase
     /**
      * @param list<array{field: string, name: ?string, locale: ?string, value: ?string}> $fields
      */
-    private function rowWritten(int $productId, array $fields, bool $created = true, ?int $profileId = null, array $cells = []): void
+    private function rowWritten(int $productId, array $fields, bool $created = true, ?int $profileId = null, array $cells = [], int $jobId = 1): void
     {
-        $this->dispatcher()->dispatch(new RowWrittenEvent(1, $profileId ?? $this->linkedProfile(), 2, $productId, $productId + 1000, $created, $cells, $fields));
+        $this->dispatcher()->dispatch(new RowWrittenEvent($jobId, $profileId ?? $this->linkedProfile(), 2, $productId, $productId + 1000, $created, $cells, $fields));
     }
 
     private function fieldWrite(int $productId, string $field, ?string $name, ?string $locale, ?string $stored, ?string $new, bool $dryRun = false, ?int $jobId = null): FieldWriteEvent
@@ -151,14 +151,62 @@ final class ManualEditGuardTest extends IntegrationTestCase
         self::assertFalse($this->fieldWrite($product, 'title', null, 'fr_FR', 'Casque jet', 'Casque jet 2')->isRefused());
     }
 
-    public function testAFieldTheModuleNeverWroteIsAccepted(): void
+    public function testATextWrittenByHandThatTheModuleNeverWroteIsKept(): void
     {
         $product = $this->createProduct('GUARD-4');
-        $this->rowWritten($product, [$this->title('Casque jet')]);
+        $this->rowWritten($product, [$this->title('Casque jet')], false);
+        $before = FingerprintQuery::create()->count();
 
-        self::assertFalse($this->fieldWrite($product, 'chapo', null, 'fr_FR', 'Edited by hand', 'New')->isRefused(), 'no fingerprint for the chapo');
-        self::assertFalse($this->fieldWrite($product, 'title', null, 'en_US', 'Edited by hand', 'New')->isRefused(), 'no fingerprint for this language');
-        self::assertFalse($this->fieldWrite($this->createProduct('GUARD-4B'), 'title', null, 'fr_FR', 'Edited by hand', 'New')->isRefused(), 'no fingerprint for this product');
+        foreach ([['chapo', null, 'fr_FR'], ['description', null, 'fr_FR'], ['title', null, 'en_US'], ['meta_title', null, 'fr_FR'], ['feature', 'Couleur', 'fr_FR'], ['category', null, null], ['brand', null, null]] as [$field, $name, $locale]) {
+            foreach ([true, false] as $dryRun) {
+                $event = $this->fieldWrite($product, $field, $name, $locale, 'Cuir pleine fleur, cousu main', 'Blouson cuir', $dryRun);
+
+                self::assertSame(ManualEditGuard::ALREADY_FILLED, $event->refusalReason(), $field);
+                self::assertFalse($event->isQuiet(), 'the report names the line');
+            }
+        }
+
+        self::assertSame($before, FingerprintQuery::create()->count(), 'nothing is learned from a value the module did not write');
+        self::assertFalse($this->fieldWrite($product, 'price', null, null, '12.00', '11.00')->isRefused(), 'a price is not guarded');
+    }
+
+    public function testAnEmptyFieldTheModuleNeverWroteTakesTheValueOfTheFile(): void
+    {
+        $product = $this->createProduct('GUARD-4B');
+
+        foreach ([null, '', '  ', '<p>&nbsp;</p>', '<p><br></p>'] as $empty) {
+            self::assertFalse($this->fieldWrite($product, 'description', null, 'fr_FR', $empty, 'Blouson cuir')->isRefused(), var_export($empty, true));
+        }
+
+        self::assertFalse($this->fieldWrite($product, 'brand', null, null, null, '4')->isRefused());
+        self::assertTrue($this->fieldWrite($product, 'feature', 'Longueur', 'fr_FR', '<5 cm', '10 cm')->isRefused(), 'a value that starts like a tag is a value');
+        self::assertTrue($this->fieldWrite($product, 'description', null, 'fr_FR', '<p><img src="a.jpg"></p>', 'Blouson cuir')->isRefused(), 'a picture is content');
+    }
+
+    public function testTheRowsOfAProductTheSameImportCreatedAreNeverKeptAsWrittenByHand(): void
+    {
+        $product = $this->createProduct('GUARD-4C');
+        $job = $this->linkedJob();
+        $this->rowWritten($product, [$this->title('Casque jet')], true, null, [], $job);
+
+        // what the creation filled in on its own, the module has no fingerprint of
+        self::assertFalse($this->fieldWrite($product, 'meta_description', null, 'fr_FR', 'Filled at the creation', 'From the second line')->isRefused());
+
+        $next = $this->job($this->linkedProfile());
+
+        self::assertTrue($this->fieldWrite($product, 'meta_description', null, 'fr_FR', 'Filled at the creation', 'From the next file', false, $next)->isRefused(), 'the next import did not create the product');
+    }
+
+    public function testAKeptTextThatNoImportEverWroteLeavesTheSheetAlone(): void
+    {
+        $product = $this->createProduct('GUARD-4D');
+        $modelId = (new SupplierModelRepository())->findByProfileId($this->linkedProfile())->id;
+        $sheets = new WritingSheetRepository();
+        $sheets->capture($product, $modelId, $product + 1000, ['Désignation' => 'Casque  jet'], ['title' => 'Casque  jet'], true);
+        $sheets->markWritten($product, $sheets->find($product)->getSourceFingerprint());
+
+        self::assertTrue($this->fieldWrite($product, 'title', null, 'fr_FR', 'Typed by hand', 'Casque jet')->isRefused());
+        self::assertSame([], $sheets->waitingFor($modelId), 'without a fingerprint nothing tells what the file last said');
     }
 
     private function assistantWrites(int $product, string $field, string $locale, string $text): void
@@ -177,7 +225,7 @@ final class ManualEditGuardTest extends IntegrationTestCase
         self::assertTrue($event->isRefused());
         self::assertSame(ManualEditGuard::WRITTEN_BY_THE_ASSISTANT, $event->refusalReason());
         self::assertSame('written by the assistant', $event->refusalReason());
-        self::assertFalse($this->fieldWrite($product, 'chapo', null, 'fr_FR', 'Anything', 'New')->isRefused(), 'a field the assistant did not write follows the file');
+        self::assertFalse($this->fieldWrite($product, 'chapo', null, 'fr_FR', '', 'New')->isRefused(), 'an empty field the assistant did not write follows the file');
     }
 
     public function testATextTheAssistantWroteThenSomeoneEditedIsStillReportedAsEditedByHand(): void
@@ -288,7 +336,7 @@ final class ManualEditGuardTest extends IntegrationTestCase
         $before = FingerprintQuery::create()->count();
 
         $refused = $this->fieldWrite($product, 'title', null, 'fr_FR', 'Retouché', 'Nouveau', true);
-        $accepted = $this->fieldWrite($product, 'chapo', null, 'fr_FR', 'Retouché', 'Nouveau', true);
+        $accepted = $this->fieldWrite($product, 'chapo', null, 'fr_FR', '', 'Nouveau', true);
 
         self::assertTrue($refused->isRefused());
         self::assertFalse($accepted->isRefused());

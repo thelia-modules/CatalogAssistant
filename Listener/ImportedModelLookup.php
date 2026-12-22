@@ -31,6 +31,9 @@ final class ImportedModelLookup implements ResetInterface
     /** @var array<int, int|null> */
     private array $profileOfJob = [];
 
+    /** @var array<int, true> */
+    private array $createdProducts = [];
+
     private ?int $currentJobId = null;
 
     public function __construct(
@@ -63,8 +66,25 @@ final class ImportedModelLookup implements ResetInterface
         return null === $profileId ? null : $this->modelOfProfile($profileId, $jobId);
     }
 
+    public function noteCreated(int $productId, int $jobId): void
+    {
+        $this->forget($jobId);
+        $this->createdProducts[$productId] = true;
+    }
+
+    /**
+     * Whether this run of the import created the product: the next lines of it are about a product nobody typed.
+     */
+    public function wasCreatedBy(int $productId, int $jobId): bool
+    {
+        $this->forget($jobId);
+
+        return isset($this->createdProducts[$productId]);
+    }
+
     public function reset(): void
     {
+        $this->createdProducts = [];
         $this->modelOfProfile = [];
         $this->profileOfJob = [];
         $this->currentJobId = null;
