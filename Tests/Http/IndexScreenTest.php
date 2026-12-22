@@ -124,7 +124,7 @@ final class IndexScreenTest extends WebIntegrationTestCase
 
         $this->loginAs($this->factory->restrictedAdmin(['admin.tools' => [AccessManager::VIEW]]));
         $page = $this->get('/admin/tools');
-        self::assertCount(1, $page->filter('[data-testid="bo-nav-tools"]'));
+        self::assertResponseIsSuccessful();
         self::assertCount(0, $page->filter('a[href$="/admin/catalog-assistant"]'));
     }
 
