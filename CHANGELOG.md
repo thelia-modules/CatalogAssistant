@@ -1,8 +1,6 @@
 # Changelog
 
-## 1.1.0
-
-Run `php Thelia module:refresh` after the update: it applies `Config/update/1.1.0.sql`, which adds two tables (see the README for what to do after it).
+## 1.1.1
 
 ### Fixed
 
@@ -11,6 +9,13 @@ Run `php Thelia module:refresh` after the update: it applies `Config/update/1.1.
 - The question of a product reference with a proposed category is no longer asked once a column is read as the category.
 - The AI is told to propose a new category rather than force an unrelated one, and what a high certainty on a category of the shop or on a new one means.
 - The deposit page no longer says that the analysis has questions once none waits.
+
+## 1.1.0
+
+Run `php Thelia module:refresh` after the update: it applies `Config/update/1.1.0.sql`, which adds two tables (see the README for what to do after it).
+
+### Fixed
+
 - A new family, attribute value or product that the AI answers wrongly twice no longer fails the whole analysis, nor loses the other answers it paid for. It becomes a question that proposes nothing and that only the merchant can answer: it is never accepted with the others, the series cannot be finished without it, and an import of the supplier is refused while it waits, whichever series holds it. It takes none of the 20 places of the questions of a series. It is asked to the AI again, and billed again, only when the merchant starts another analysis, and the deposit page says so.
 - The AI that answers nothing usable is no longer paid for every value: after two requests in a row without one right answer, the analysis stops. With no right answer at all, it fails and can be started again. Otherwise the right answers are kept and the other values are left for another analysis; the import of files that hold them is refused until then, by the worker, with its message on the deposit page. The merchant can also answer for them himself from the deposit page, without any AI call. One analysis sends 80 matching requests at most, each asked twice at most.
 - An answer cut at the output limit no longer stops the analysis as a safety refusal: the request is halved, twice at most. An answer out of the expected shape is asked again like any refused answer.
