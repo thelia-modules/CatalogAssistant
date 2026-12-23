@@ -22,6 +22,8 @@ use CatalogAssistant\FeatureReference\InvalidFeatureProposal;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
 use CatalogAssistant\Supplier\SupplierModelRepository;
 use CatalogAssistant\Tests\Unit\FeatureReference\FeatureFixtures;
+use Propel\Runtime\Propel;
+use Psr\Log\AbstractLogger;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Thelia\Model\Feature;
 use Thelia\Model\FeatureAv;
@@ -140,6 +142,38 @@ final class FeatureReferenceApplierTest extends IntegrationTestCase
         self::assertSame($feature->getId(), $entry['featureId']);
         self::assertSame('Couleur zz', $entry['names'][$this->default]);
         self::assertSame('Blanc zz', $entry['values']['White'][$this->default], 'the dictionary holds the title as the shop stores it');
+    }
+
+    public function testAnAnswerWrittenInTheModelWhileTheProposalIsAppliedIsKept(): void
+    {
+        $models = new SupplierModelRepository();
+        $saved = $this->savedModel();
+        $feature = $this->feature([$this->default => 'Couleur zz'], ['Noir zz']);
+        $proposalId = (new FeatureProposalRepository())->save((int) $saved->id, $this->colorProposal($feature->getId()))->id;
+        $connection = Propel::getWriteConnection('TheliaMain');
+        $connection->useDebug(true);
+        $connection->setLogger(new class(static fn () => $models->save($saved->withChanges(['dictionaries' => ['families' => ['BOOTS' => 'Boots zz']] + $saved->dictionaries]))) extends AbstractLogger {
+            public function __construct(private ?\Closure $write)
+            {
+            }
+
+            public function log($level, string|\Stringable $message, array $context = []): void
+            {
+                if (null !== $this->write && str_contains((string) $message, 'FOR UPDATE')) {
+                    [$write, $this->write] = [$this->write, null];
+                    $write();
+                }
+            }
+        });
+
+        try {
+            $updated = $this->applier()->apply($proposalId);
+        } finally {
+            $connection->useDebug(false);
+        }
+
+        self::assertSame('Boots zz', $updated->dictionaries['families']['BOOTS'] ?? null);
+        self::assertArrayHasKey('Color', $updated->dictionaries['features']);
     }
 
     public function testTheDictionaryHoldsTheTitleOfTheShopWhenTheProposalWritesItAnotherWay(): void

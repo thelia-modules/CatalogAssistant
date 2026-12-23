@@ -14,8 +14,11 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\FeatureReference;
 
+use CatalogAssistant\Model\Map\FeatureReferenceProposalTableMap;
+use CatalogAssistant\Model\Map\SupplierModelTableMap;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
 use CatalogAssistant\Supplier\SupplierModelRepository;
+use Propel\Runtime\Connection\ConnectionInterface;
 use Propel\Runtime\Propel;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Thelia\Core\Event\Feature\FeatureAvCreateEvent;
@@ -60,17 +63,15 @@ final readonly class FeatureReferenceApplier
      */
     public function apply(int $proposalId): SupplierModelDefinition
     {
-        $stored = $this->proposals->find($proposalId);
-
-        if (null === $stored || StoredFeatureProposal::PENDING !== $stored->status) {
-            throw new InvalidFeatureProposal('The proposal does not exist or is not waiting for a validation any more');
-        }
-
-        $model = $this->models->find($stored->supplierModelId) ?? throw new InvalidFeatureProposal('The supplier model of the proposal does not exist any more');
+        $stored = $this->pending($proposalId);
         $connection = Propel::getWriteConnection(FeatureTableMap::DATABASE_NAME);
         $connection->beginTransaction();
 
         try {
+            // Read under the lock: an answer given meanwhile to a question of this supplier is in the model that is written back
+            $this->lockModel($stored->supplierModelId, $connection);
+            $stored = $this->pending($proposalId);
+            $model = $this->models->find($stored->supplierModelId) ?? throw new InvalidFeatureProposal('The supplier model of the proposal does not exist any more');
             $updated = $this->applyTo($model, $stored->proposal);
             $this->proposals->markApplied($proposalId);
             $connection->commit();
@@ -81,6 +82,29 @@ final readonly class FeatureReferenceApplier
         }
 
         return $updated;
+    }
+
+    /**
+     * @throws InvalidFeatureProposal
+     */
+    private function pending(int $proposalId): StoredFeatureProposal
+    {
+        $stored = $this->proposals->find($proposalId);
+
+        if (null === $stored || StoredFeatureProposal::PENDING !== $stored->status) {
+            throw new InvalidFeatureProposal('The proposal does not exist or is not waiting for a validation any more');
+        }
+
+        return $stored;
+    }
+
+    private function lockModel(int $supplierModelId, ConnectionInterface $connection): void
+    {
+        $statement = $connection->prepare('SELECT `id` FROM `catalog_assistant_supplier_model` WHERE `id` = ? FOR UPDATE');
+        $statement->execute([$supplierModelId]);
+        $statement->closeCursor();
+        SupplierModelTableMap::clearInstancePool();
+        FeatureReferenceProposalTableMap::clearInstancePool();
     }
 
     /**
