@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Controller\Admin;
 
+use CatalogAssistant\Admin\CostFormatter;
 use CatalogAssistant\Admin\Presenter\ModelScreenGuard;
 use CatalogAssistant\Admin\ScreenAccess;
 use CatalogAssistant\Admin\ScreenRenderer;
@@ -42,6 +43,7 @@ final readonly class IndexController
         private SupplierModelRepository $models,
         private DepositRetention $retention,
         private MonthlyCeiling $ceiling,
+        private CostFormatter $costs,
         private UrlGeneratorInterface $urls,
     ) {
     }
@@ -120,7 +122,7 @@ final readonly class IndexController
         if ('0' === $amount) {
             $this->guard->flash($request, 'success', 'The assistant has no monthly AI spending ceiling of its own');
         } else {
-            $this->guard->flash($request, 'success', 'The assistant spends at most %amount% on AI each month', ['%amount%' => '$'.$amount]);
+            $this->guard->flash($request, 'success', 'The assistant spends at most %amount% on AI each month', ['%amount%' => $this->costs->format($amount)]);
         }
 
         return $this->back();

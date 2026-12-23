@@ -337,6 +337,14 @@ final class IndexScreenTest extends WebIntegrationTestCase
         self::assertSame('4', CatalogAssistant::getConfigValue('ai_monthly_ceiling'));
     }
 
+    public function testTheSavedCeilingIsAnnouncedAsAnAmountOfMoney(): void
+    {
+        $this->loginAs($this->moduleAdmin([AccessManager::VIEW, AccessManager::UPDATE]));
+        $this->post('/admin/catalog-assistant/settings/ceiling', ['amount' => '3,5']);
+
+        self::assertSame(['success: The assistant spends at most $3.50 on AI each month'], $this->flashes());
+    }
+
     public function testTheCeilingTakesDecimalsEmptyAndZeroAndRefusesTheRest(): void
     {
         $this->loginAs($this->moduleAdmin([AccessManager::VIEW, AccessManager::UPDATE]));
