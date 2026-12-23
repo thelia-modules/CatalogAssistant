@@ -286,7 +286,7 @@ final readonly class SeriesRepository
     }
 
     /**
-     * An open question about a value is no longer asked once its column was corrected into another field, one about a
+     * An open question about a value is no longer asked once its column was corrected into another field or ignored, one about a
      * reference once a column is read as the category. One the AI gave no usable answer for is not asked either once the value is known, or its column no longer read. It stays stored, and
      * comes back if the column is read that way again.
      *
@@ -310,8 +310,9 @@ final readonly class SeriesRepository
         }
 
         $openColumns = Series::openColumnsOf($questions);
+        $ignoredColumns = array_values(array_diff(Series::answeredColumnsOf($questions), array_keys($model->profile['columns'])));
 
-        return array_values(array_filter($questions, static function (Question $question) use ($isOpenValue, $model, $openColumns): bool {
+        return array_values(array_filter($questions, static function (Question $question) use ($isOpenValue, $model, $openColumns, $ignoredColumns): bool {
             $proposal = $question->proposal;
 
             if (!$isOpenValue($question)) {
@@ -320,7 +321,8 @@ final readonly class SeriesRepository
 
             return $proposal->isUnanswered()
                 ? $model->awaits($proposal->kind->value, $proposal->column, $proposal->subject, $proposal->details['attribute'] ?? null, $openColumns)
-                : !$proposal->isOvertakenBy($model);
+                : !$proposal->isOvertakenBy($model)
+                    && (ProposalKind::Reference === $proposal->kind || !\in_array($proposal->column, $ignoredColumns, true));
         }));
     }
 

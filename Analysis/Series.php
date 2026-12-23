@@ -82,4 +82,24 @@ final readonly class Series
 
         return $columns;
     }
+
+    /**
+     * The columns the merchant gave an answer for: one the model does not hold was ignored.
+     *
+     * @param list<Question> $questions
+     *
+     * @return list<string>
+     */
+    public static function answeredColumnsOf(array $questions): array
+    {
+        $columns = [];
+
+        foreach ($questions as $question) {
+            if (!$question->isOpen() && ProposalKind::Column === $question->proposal->kind && null !== $question->proposal->column) {
+                $columns[] = $question->proposal->column;
+            }
+        }
+
+        return $columns;
+    }
 }

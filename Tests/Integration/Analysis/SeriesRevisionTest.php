@@ -136,6 +136,25 @@ final class SeriesRevisionTest extends IntegrationTestCase
         self::assertSame([], (new SeriesRepository())->questionsBlockingImport((int) $model->id));
     }
 
+    public function testTheCategoriesProposedForAnIgnoredColumnAreNoLongerAskedAndComeBackWithIt(): void
+    {
+        $series = $this->unknownSeries([
+            $this->column('Famille', 'category'),
+            $this->family('JET HELMETS', 'Famille', 'Casques zz > Jet zz'),
+            $this->family('TRIAL HELMETS', 'Famille', 'Casques zz > Trial zz'),
+        ]);
+        $column = AnalysisQuestionQuery::create()->filterBySeriesId($series)->orderByPosition()->findOne()->getId();
+        $asked = static fn (): array => array_map(static fn (Question $question): string => $question->proposal->subject, (new SeriesRepository())->find($series)->openQuestions());
+
+        self::assertCount(3, $asked(), 'the column has no answer yet');
+
+        $this->service()->answer($column, ['field' => 'ignore']);
+        self::assertSame([], $asked());
+
+        $this->service()->revise($column, ['field' => 'category', 'name' => null, 'locale' => null]);
+        self::assertCount(2, $asked());
+    }
+
     public function testAColumnThatCarriesTheValuesAnsweredForItCannotChangeWhatItHolds(): void
     {
         $series = $this->unknownSeries([$this->column('Famille', 'category'), $this->family('JET HELMETS', 'Famille', 'Casques zz > Jet zz')]);
