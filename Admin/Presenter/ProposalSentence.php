@@ -216,7 +216,7 @@ final readonly class ProposalSentence
      */
     public function reason(Proposal $proposal): string
     {
-        return ProposalKind::SkippedLine === $proposal->kind ? $this->translator->trans($proposal->reason, [], self::DOMAIN) : $proposal->reason;
+        return ProposalKind::SkippedLine === $proposal->kind || $proposal->isUnanswered() ? $this->translator->trans($proposal->reason, [], self::DOMAIN) : $proposal->reason;
     }
 
     /**

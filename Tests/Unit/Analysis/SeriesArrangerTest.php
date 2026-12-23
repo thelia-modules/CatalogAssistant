@@ -76,4 +76,15 @@ final class SeriesArrangerTest extends TestCase
 
         self::assertSame(['FAMILY 1', 'XXL'], array_map(static fn (Proposal $proposal): string => $proposal->subject, $arranged['questions']));
     }
+
+    public function testAValueWithoutAnAnswerTakesNoneOfThePlaces(): void
+    {
+        $unanswered = array_map(static fn (int $number): Proposal => new Proposal(ProposalKind::Family, 'LOST '.$number, 'Famille', [], ['category' => ''], [], 0.0, Proposal::UNANSWERED_REASON, 90, false, [Proposal::UNANSWERED => true]), range(1, 5));
+        $doubtful = array_map(fn (int $number): Proposal => $this->proposal($number, 1, 0.4), range(1, 22));
+
+        $arranged = (new SeriesArranger())->arrange([...$unanswered, ...$doubtful]);
+
+        self::assertCount(25, $arranged['questions']);
+        self::assertCount(2, $arranged['overflow']);
+    }
 }

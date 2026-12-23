@@ -19,7 +19,7 @@ use CatalogAssistant\Supplier\SupplierModelDefinition;
 use Symfony\Component\DependencyInjection\Attribute\Exclude;
 
 /**
- * What became of a deposit. A series is created when there are questions. Cost and requests are those of this call; appliedWithoutQuestion counts the proposals taken without a question: the ones beyond the questions of the series, taken with their best answer, and the values the AI was sure of.
+ * What became of a deposit. A series is created when there are questions. Cost and requests are those of this call; appliedWithoutQuestion counts the proposals taken without a question: the ones beyond the questions of the series, taken with their best answer, and the values the AI was sure of. unmatchedValues counts the values the analysis stopped before matching: the files that hold them are not imported.
  */
 #[Exclude]
 final readonly class AnalysisOutcome
@@ -39,6 +39,7 @@ final readonly class AnalysisOutcome
         public int $deferredReferences = 0,
         public int $deferredValues = 0,
         public array $creations = [],
+        public int $unmatchedValues = 0,
     ) {
     }
 }

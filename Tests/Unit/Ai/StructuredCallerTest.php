@@ -159,6 +159,63 @@ final class StructuredCallerTest extends TestCase
         self::assertLessThan(3500, \strlen($message));
     }
 
+    public function testEachRefusedAnswerIsLoggedWithItsBoundedErrorsAndWithoutTheAnswer(): void
+    {
+        $logger = $this->recordingLogger();
+        $gateway = new ScriptedGateway([ScriptedGateway::structured(['label' => 'SECRET-OF-THE-ANSWER']), ScriptedGateway::structured(['label' => 'SECRET-OF-THE-ANSWER'])]);
+        $errors = array_map(static fn (int $index): string => 'matches['.$index.']: '.str_repeat('x', 1000), range(1, 40));
+
+        try {
+            (new StructuredCaller($gateway, new CallObserver(), $logger))->call($this->call(errorsHoldNoData: true), static fn (array $data): array => $errors);
+            self::fail('Two refused answers must fail');
+        } catch (AiCallFailed) {
+        }
+
+        self::assertCount(2, $logger->records);
+
+        foreach ($logger->records as $index => [$level, $message, $context]) {
+            self::assertSame(LogLevel::WARNING, $level);
+            self::assertSame(self::USAGE, $context['usage']);
+            self::assertSame($index + 1, $context['attempt']);
+            self::assertIsInt($context['log']);
+            self::assertSame(40, $context['count']);
+            self::assertSame(10, substr_count($context['errors'], '...'), 'ten errors, each cut');
+            self::assertStringStartsWith('matches[1]: xxx', $context['errors']);
+            self::assertLessThan(3500, \strlen($context['errors']));
+            self::assertStringNotContainsString('SECRET', $message.json_encode($context));
+        }
+    }
+
+    public function testErrorsThatMayQuoteDataAreLoggedAsTheirPositionOnly(): void
+    {
+        $logger = $this->recordingLogger();
+        $gateway = new ScriptedGateway([ScriptedGateway::structured(['label' => '']), ScriptedGateway::structured(['label' => 'Helmet'])]);
+        $errors = ['rules[2]: the column "SECRET" is unknown: SECRET', 'a text with no position, SECRET'];
+
+        (new StructuredCaller($gateway, new CallObserver(), $logger))->call($this->call(), static fn (array $data): array => '' === $data['label'] ? $errors : []);
+
+        self::assertCount(1, $logger->records);
+        self::assertSame('rules[2]; (detail not logged)', $logger->records[0][2]['errors']);
+        self::assertStringContainsString('SECRET', $gateway->requests[1]->messages[1]->content, 'the AI is still told the whole error');
+    }
+
+    public function testAnAnswerTheCoreRefusesForItsShapeIsAskedAgainAndIsNotASafetyRefusal(): void
+    {
+        $gateway = new ScriptedGateway([ScriptedGateway::refusedByTheCore('invalid_json'), ScriptedGateway::structured(['label' => 'Helmet'])]);
+
+        self::assertSame(['label' => 'Helmet'], (new StructuredCaller($gateway))->call($this->call(), static fn (array $data): array => [])->data);
+        self::assertCount(2, $gateway->requests);
+
+        $twice = new ScriptedGateway([ScriptedGateway::refusedByTheCore('schema_mismatch: label'), ScriptedGateway::refusedByTheCore('truncated')]);
+
+        try {
+            (new StructuredCaller($twice))->call($this->call(), static fn (array $data): array => []);
+            self::fail('Two refused answers must fail');
+        } catch (AiCallFailed $failed) {
+            self::assertSame(AiFailureReason::InvalidOutput, $failed->reason);
+        }
+    }
+
     public function testTheUntrustedContentIsNeverRepeatedInTheInstructionNorInTheSystem(): void
     {
         $gateway = new ScriptedGateway([ScriptedGateway::structured(['label' => '']), ScriptedGateway::structured(['label' => 'Helmet'])]);
@@ -331,7 +388,20 @@ final class StructuredCallerTest extends TestCase
         }
     }
 
-    private function call(): StructuredCall
+    private function recordingLogger(): AbstractLogger
+    {
+        return new class extends AbstractLogger {
+            /** @var list<array{string, string, array<string, mixed>}> */
+            public array $records = [];
+
+            public function log($level, \Stringable|string $message, array $context = []): void
+            {
+                $this->records[] = [(string) $level, (string) $message, $context];
+            }
+        };
+    }
+
+    private function call(bool $errorsHoldNoData = false): StructuredCall
     {
         return new StructuredCall(
             self::USAGE,
@@ -341,6 +411,7 @@ final class StructuredCallerTest extends TestCase
             new AiOutputSchema('columns', ['type' => 'object', 'properties' => ['label' => ['type' => 'string']], 'required' => ['label'], 'additionalProperties' => false]),
             500,
             'batch-1',
+            errorsHoldNoData: $errorsHoldNoData,
         );
     }
 }

@@ -115,6 +115,7 @@ final readonly class SheetAuthor
             $this->output->schema('product_sheets'),
             min(self::MAXIMUM_TOKENS, self::TOKENS_OF_THE_ENVELOPE + self::TOKENS_PER_SHEET * \count($required)),
             $correlationId,
+            errorsHoldNoData: true,
         ), $required);
 
         return new AuthoredTexts($this->output->texts($result->data, $required), $result->cost);

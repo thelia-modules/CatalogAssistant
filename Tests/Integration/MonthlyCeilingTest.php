@@ -16,13 +16,19 @@ namespace CatalogAssistant\Tests\Integration;
 
 use CatalogAssistant\Ai\AiCallFailed;
 use CatalogAssistant\Ai\AiFailureReason;
+use CatalogAssistant\Ai\LoggedCost;
 use CatalogAssistant\Ai\MonthlyCeiling;
 use CatalogAssistant\Ai\StructuredCall;
 use CatalogAssistant\Ai\StructuredCaller;
 use CatalogAssistant\CatalogAssistant;
 use CatalogAssistant\Tests\Ai\ScriptedGateway;
 use CatalogAssistant\Tests\Ai\SpendingGateway;
+use Propel\Runtime\ActiveQuery\Criteria;
 use Thelia\Domain\Ai\AiOutputSchema;
+use Thelia\Domain\Ai\Exception\AiGuardrailBlockedException;
+use Thelia\Domain\Ai\Guardrail\GuardrailStage;
+use Thelia\Domain\Ai\Guardrail\GuardrailVerdict;
+use Thelia\Model\AiUsageLogQuery;
 use Thelia\Test\IntegrationTestCase;
 
 final class MonthlyCeilingTest extends IntegrationTestCase
@@ -116,6 +122,33 @@ final class MonthlyCeilingTest extends IntegrationTestCase
         (new StructuredCaller($script, ceiling: new MonthlyCeiling()))->call($this->call(), static fn (array $data): array => []);
 
         self::assertCount(1, $script->requests);
+    }
+
+    public function testAnAnswerTheCoreRefusedIsCountedAtTheCostTheUsageLogHolds(): void
+    {
+        SpendingGateway::spend('0.25');
+        $logId = (int) AiUsageLogQuery::create()->orderById(Criteria::DESC)->findOne()?->getId();
+        $gateway = new ScriptedGateway([ScriptedGateway::refusedByTheCore('invalid_json', $logId), ScriptedGateway::structured(['label' => 'Helmet'], '0.010000')]);
+
+        $result = (new StructuredCaller($gateway, loggedCost: new LoggedCost()))->call($this->call(), static fn (array $data): array => []);
+
+        self::assertSame('0.260000', $result->cost);
+    }
+
+    public function testAnAnswerBlockedByASafetyCheckAfterItWasPaidIsCounted(): void
+    {
+        SpendingGateway::spend('0.25');
+        $logId = (int) AiUsageLogQuery::create()->orderById(Criteria::DESC)->findOne()?->getId();
+        $blocked = new AiGuardrailBlockedException(GuardrailVerdict::fail('moderation', GuardrailStage::Output, 'flagged'), $logId);
+        $gateway = new ScriptedGateway([ScriptedGateway::structured(['label' => ''], '0.010000'), $blocked]);
+
+        try {
+            (new StructuredCaller($gateway, loggedCost: new LoggedCost()))->call($this->call(), static fn (array $data): array => ['label: empty']);
+            self::fail('A blocked answer must fail');
+        } catch (AiCallFailed $failed) {
+            self::assertSame(AiFailureReason::GuardrailBlocked, $failed->reason);
+            self::assertSame('0.260000', $failed->cost);
+        }
     }
 
     private function call(): StructuredCall

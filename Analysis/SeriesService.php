@@ -48,17 +48,54 @@ final readonly class SeriesService
      */
     public function answer(int $questionId, array $answer): void
     {
-        $question = $this->series->findQuestion($questionId) ?? throw new \InvalidArgumentException('This question does not exist.');
-        $series = $this->openSeries($question->seriesId);
+        $this->answerUnderLock($questionId, static fn (): array => $answer);
+    }
 
-        if (!$question->isOpen()) {
-            throw new \LogicException('This question is already answered.');
-        }
+    /**
+     * The values an analysis left without a match, asked to the merchant instead: nothing is asked to the AI, and the
+     * import of the supplier no longer depends on it.
+     *
+     * @return int|null the series that asks them, null when no value was left
+     */
+    public function answerMyself(int $supplierModelId, string $locale): ?int
+    {
+        return $this->transactional(function () use ($supplierModelId, $locale): ?int {
+            $this->series->lockModel($supplierModelId);
+            $model = $this->models->find($supplierModelId) ?? throw new \InvalidArgumentException('This supplier model does not exist.');
 
-        $this->transactional(function () use ($series, $question, $answer): void {
-            $this->store($series, $this->applier->apply($this->modelOf($series), $question->proposal, $answer));
-            $this->series->markAnswered($question->id, $answer);
-            $this->askAgainTheColumnsWithoutPrice($series, $question, $answer);
+            if ([] === $model->unmatched) {
+                return null;
+            }
+
+            $asked = [];
+
+            foreach ($this->series->openQuestionsOfModel($supplierModelId) as $question) {
+                $asked[NewValueResolver::keyOf($question->proposal->kind, $question->proposal->column, $question->proposal->subject)] = true;
+            }
+
+            $questions = [];
+
+            foreach ($model->awaitedUnmatched() as $entry) {
+                $kind = ProposalKind::from($entry['kind']);
+
+                if (!isset($asked[NewValueResolver::keyOf($kind, $entry['column'], $entry['value'])])) {
+                    $questions[] = NewValueResolver::unansweredProposalOf(new MatchItem($kind, $entry['value'], 0, $entry['column'], $entry['attribute'], ProposalKind::Reference === $kind ? $entry['value'] : null));
+                }
+            }
+
+            $seriesId = $this->series->openIdOfModel($supplierModelId);
+
+            if (null === $seriesId && [] !== $questions) {
+                $seriesId = $this->series->create($model->name, $locale, $supplierModelId, null, $questions);
+            } elseif (null !== $seriesId) {
+                $this->series->append($seriesId, $questions);
+            }
+
+            // A value whose column is read another way today is kept: it waits again if the column is read back
+            $this->models->save($model->keepingUnmatched(static fn (array $entry): bool => !$model->awaits($entry['kind'], $entry['column'] ?? null, $entry['value'], $entry['attribute'] ?? null)
+                && !$model->knows($entry['kind'], $entry['value'], $entry['attribute'] ?? null)));
+
+            return $seriesId;
         });
     }
 
@@ -101,21 +138,26 @@ final readonly class SeriesService
     public function revise(int $questionId, array $answer): void
     {
         $question = $this->series->findQuestion($questionId) ?? throw new \InvalidArgumentException('This question does not exist.');
-        $series = $this->series->find($question->seriesId) ?? throw new \InvalidArgumentException('This series does not exist.');
+        $asked = $this->series->find($question->seriesId) ?? throw new \InvalidArgumentException('This series does not exist.');
 
-        if (!$series->isOpen()) {
-            throw RevisionRefused::seriesFinished();
-        }
+        $this->transactional(function () use ($asked, $questionId, $answer): void {
+            // What an analysis or another answer wrote meanwhile is read under the lock, never written over
+            $this->lock($asked);
+            $series = $this->series->find($asked->id) ?? throw new \InvalidArgumentException('This series does not exist.');
+            $question = $this->series->findQuestion($questionId) ?? throw new \InvalidArgumentException('This question does not exist.');
 
-        if ($question->isOpen()) {
-            throw RevisionRefused::notAnswered();
-        }
+            if (!$series->isOpen()) {
+                throw RevisionRefused::seriesFinished();
+            }
 
-        if (!$question->proposal->kind->isRevisable()) {
-            throw RevisionRefused::leavesATrace();
-        }
+            if ($question->isOpen()) {
+                throw RevisionRefused::notAnswered();
+            }
 
-        $this->transactional(function () use ($series, $question, $answer): void {
+            if (!$question->proposal->kind->isRevisable()) {
+                throw RevisionRefused::leavesATrace();
+            }
+
             $before = $this->modelOf($series);
             $after = $this->applier->apply($before, $question->proposal, $answer);
 
@@ -224,8 +266,10 @@ final readonly class SeriesService
         $accepted = 0;
 
         foreach ($series->openQuestions() as $question) {
-            if ($question->isAcceptableInBlock($threshold)) {
-                $this->answer($question->id, $question->proposal->answer);
+            // Looked at again under the lock: the question may have been answered, or proposed something else, meanwhile
+            $proposed = static fn (Question $current): ?array => $current->isOpen() && $current->isAcceptableInBlock($threshold) ? $current->proposal->answer : null;
+
+            if ($question->isAcceptableInBlock($threshold) && $this->answerUnderLock($question->id, $proposed)) {
                 ++$accepted;
             }
         }
@@ -243,6 +287,7 @@ final readonly class SeriesService
      *
      * @throws OpenQuestionsRemain
      * @throws PurchasePriceUnanswered
+     * @throws ValuesUnanswered
      * @throws InvalidSupplierModel    the model proposed for an unknown supplier cannot be imported as it stands, or its name is taken
      */
     public function finish(int $seriesId, bool $acceptUnanswered = false): SupplierModelDefinition
@@ -250,17 +295,14 @@ final readonly class SeriesService
         $series = $this->openSeries($seriesId);
         $open = $series->openQuestions();
 
-        $priced = array_filter($open, static fn (Question $question): bool => $question->proposal->mustBeAnswered());
+        $this->assertMayFinish($open, $acceptUnanswered);
 
-        if ([] !== $priced) {
-            throw new PurchasePriceUnanswered(\count($priced));
-        }
-
-        if ([] !== $open && !$acceptUnanswered) {
-            throw new OpenQuestionsRemain(\count($open));
-        }
-
-        return $this->transactional(function () use ($series, $open): SupplierModelDefinition {
+        return $this->transactional(function () use ($seriesId, $series, $acceptUnanswered): SupplierModelDefinition {
+            // An analysis may have added questions since the series was read: they are read again under the lock
+            $this->lock($series);
+            $series = $this->openSeries($seriesId);
+            $open = $series->openQuestions();
+            $this->assertMayFinish($open, $acceptUnanswered);
             $model = $this->modelOf($series);
             $marks = $series->pendingMarks;
 
@@ -330,6 +372,72 @@ final readonly class SeriesService
         }
 
         return $unanswered;
+    }
+
+    /**
+     * @param list<Question> $open
+     *
+     * @throws OpenQuestionsRemain
+     * @throws PurchasePriceUnanswered
+     * @throws ValuesUnanswered
+     */
+    private function assertMayFinish(array $open, bool $acceptUnanswered): void
+    {
+        $unansweredValues = array_filter($open, static fn (Question $question): bool => $question->proposal->isUnanswered());
+
+        if ([] !== $unansweredValues) {
+            throw new ValuesUnanswered(\count($unansweredValues));
+        }
+
+        $priced = array_filter($open, static fn (Question $question): bool => $question->proposal->mustBeAnswered());
+
+        if ([] !== $priced) {
+            throw new PurchasePriceUnanswered(\count($priced));
+        }
+
+        if ([] !== $open && !$acceptUnanswered) {
+            throw new OpenQuestionsRemain(\count($open));
+        }
+    }
+
+    /**
+     * @param \Closure(Question): ?array<string, mixed> $answerOf the answer to give to the question as it is now, null to leave it
+     */
+    private function answerUnderLock(int $questionId, \Closure $answerOf): bool
+    {
+        $question = $this->series->findQuestion($questionId) ?? throw new \InvalidArgumentException('This question does not exist.');
+        $asked = $this->openSeries($question->seriesId);
+
+        return $this->transactional(function () use ($asked, $questionId, $answerOf): bool {
+            // What an analysis or another answer wrote meanwhile is read under the lock, never written over
+            $this->lock($asked);
+            $series = $this->openSeries($asked->id);
+            $question = $this->series->findQuestion($questionId) ?? throw new \InvalidArgumentException('This question does not exist.');
+            $answer = $answerOf($question);
+
+            if (null === $answer) {
+                return false;
+            }
+
+            if (!$question->isOpen()) {
+                throw new \LogicException('This question is already answered.');
+            }
+
+            if (!\in_array($question->id, array_column($series->questions, 'id'), true)) {
+                throw new \LogicException('This question is no longer asked.');
+            }
+
+            $this->store($series, $this->applier->apply($this->modelOf($series), $question->proposal, $answer));
+            $this->series->markAnswered($question->id, $answer);
+            $this->askAgainTheColumnsWithoutPrice($series, $question, $answer);
+
+            return true;
+        });
+    }
+
+    private function lock(Series $series): void
+    {
+        null === $series->supplierModelId ? $this->series->lockSeries($series->id) : $this->series->lockModel($series->supplierModelId);
     }
 
     private function openSeries(int $seriesId): Series

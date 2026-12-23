@@ -29,6 +29,7 @@ use CatalogAssistant\Admin\SizeFormatter;
 use CatalogAssistant\Admin\SubmissionLedger;
 use CatalogAssistant\Analysis\Run\AnalysisLauncher;
 use CatalogAssistant\Analysis\Run\AnalysisRefused;
+use CatalogAssistant\Analysis\SeriesService;
 use CatalogAssistant\Deposit\Deposit;
 use CatalogAssistant\Deposit\DepositRefused;
 use CatalogAssistant\Deposit\DepositRepository;
@@ -36,6 +37,7 @@ use CatalogAssistant\Deposit\DepositStore;
 use CatalogAssistant\Deposit\Run\DepositImportLauncher;
 use CatalogAssistant\Deposit\Run\ImportRunProgress;
 use CatalogAssistant\Deposit\Run\ImportRunStatus;
+use CatalogAssistant\Deposit\SeriesDeposits;
 use CatalogAssistant\Supplier\InvalidSupplierModel;
 use CatalogAssistant\Supplier\SupplierModelRepository;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
@@ -73,6 +75,8 @@ final readonly class DepositController
         private SizeFormatter $sizes,
         private SubmissionLedger $submissions,
         private CategoryChoices $categories,
+        private SeriesService $seriesService,
+        private SeriesDeposits $seriesDeposits,
     ) {
     }
 
@@ -284,6 +288,38 @@ final readonly class DepositController
         return $started
             ? $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], 'The analysis is asked: this page follows it', [], 'success')
             : $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], 'The analysis is waiting: no worker took it yet', [], 'warning');
+    }
+
+    /**
+     * The values left without a match become questions of the merchant: no AI is called.
+     */
+    #[Route('/admin/catalog-assistant/deposit/{id}/answer-myself', name: 'catalogassistant.deposit.answer_myself', methods: ['POST'], requirements: ['id' => '\d+'])]
+    public function answerMyself(int $id, Request $request): Response
+    {
+        if ($denied = $this->access->check(AccessManager::CREATE)) {
+            return $denied;
+        }
+
+        if (!$this->feedback->tokenIsValid($request)) {
+            return $this->tokenRefused($request, $id);
+        }
+
+        $deposit = $this->deposits->find($id);
+
+        if (!$deposit instanceof Deposit) {
+            return $this->feedback->notFound();
+        }
+
+        $series = null === $deposit->supplierModelId ? null : $this->seriesService->answerMyself($deposit->supplierModelId, Lang::getDefaultLanguage()->getLocale());
+
+        if (null === $series) {
+            return $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], 'No value waits for an answer');
+        }
+
+        $this->seriesDeposits->link($id, $series);
+        $this->access->log(AccessManager::CREATE, 'Catalog assistant: values to answer by hand', $id);
+
+        return $this->feedback->back($request, 'catalogassistant.series.show', ['id' => $series], 'The values left without a match are now questions for you', [], 'success');
     }
 
     #[Route('/admin/catalog-assistant/deposit/{id}/simulate', name: 'catalogassistant.deposit.simulate', methods: ['POST'], requirements: ['id' => '\d+'])]

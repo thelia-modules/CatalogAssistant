@@ -18,9 +18,12 @@ use CatalogAssistant\Analysis\Proposal;
 use CatalogAssistant\Analysis\ProposalKind;
 use CatalogAssistant\Analysis\SeriesRepository;
 use CatalogAssistant\Model\AnalysisQuestionQuery;
+use CatalogAssistant\Model\AnalysisRun;
+use CatalogAssistant\Model\AnalysisRunQuery;
 use CatalogAssistant\Model\AnalysisSeriesQuery;
 use CatalogAssistant\Model\DepositQuery;
 use CatalogAssistant\Model\SupplierModelQuery;
+use CatalogAssistant\Supplier\SupplierModelDefinition;
 use CatalogAssistant\Supplier\SupplierModelRepository;
 use CatalogAssistant\Tests\Ai\ScriptedGateway;
 use Propel\Runtime\ActiveQuery\Criteria;
@@ -112,7 +115,7 @@ final class SeriesScreensTest extends DepositScreenTestCase
         self::assertCount(0, $this->get('/admin/catalog-assistant/series/'.$series)->filter('[data-testid="catalog-assistant-creations"]'), 'nothing was created without a question');
 
         $items = [['kind' => 'value', 'name' => 'Extra large', 'column' => 'Taille', 'attribute' => 'Size', 'rows' => 3], ['kind' => 'category', 'name' => 'Helmets > Trial', 'column' => 'Famille', 'attribute' => null, 'rows' => 12]];
-        $run = \CatalogAssistant\Model\AnalysisRunQuery::create()->filterBySeriesId($series)->findOne();
+        $run = AnalysisRunQuery::create()->filterBySeriesId($series)->findOne();
         $run->setOutcome(json_encode(['seriesId' => $series, 'creations' => $items, 'creationsTotal' => 140], \JSON_THROW_ON_ERROR))->save();
 
         $page = $this->get('/admin/catalog-assistant/series/'.$series);
@@ -231,6 +234,171 @@ final class SeriesScreensTest extends DepositScreenTestCase
         self::assertStringContainsString('Visors > Pivot', $page->filter('[data-testid="catalog-assistant-series-given"][data-question="'.$family->getId().'"]')->text());
         self::assertCount(0, $page->filter('[data-state="current"]'), 'nothing is asked any more');
         self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-no-question"]'));
+    }
+
+    public function testAValueTheAiDidNotAnswerIsAskedWithoutAnyProposalAndKeepsTheSeriesOpen(): void
+    {
+        ['series' => $series] = $this->analysedSeries();
+        $uri = '/admin/catalog-assistant/series/'.$series;
+
+        foreach (AnalysisQuestionQuery::create()->filterBySeriesId($series)->filterByStatus('open')->find() as $other) {
+            $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $other->getId(), 'choice' => str_contains((string) $other->getProposal(), '"purchasePrice":true') ? 'as-is' : 'proposed']);
+        }
+
+        (new SeriesRepository())->append($series, [new Proposal(ProposalKind::Family, 'HELMETS', 'Famille', ['%value%' => 'HELMETS'], ['category' => ''], [], 0.0, Proposal::UNANSWERED_REASON, 9, false, [Proposal::UNANSWERED => true])]);
+
+        $current = $this->get($uri)->filter('[data-state="current"]');
+
+        self::assertStringContainsString('In which category does the family "HELMETS" go?', $current->text());
+        self::assertStringContainsString('The AI gave no usable answer for this value.', $current->text());
+        self::assertCount(0, $current->filter('[data-testid="catalog-assistant-series-choice"]'), 'nothing is proposed');
+        self::assertCount(0, $current->filter('[data-testid="catalog-assistant-series-certainty"]'));
+        self::assertCount(1, $current->filter('details[data-testid="catalog-assistant-series-other"][open] input[name="answer[category]"]'));
+
+        $this->post($uri.'/finish', ['_token' => $this->token(), 'accept_unanswered' => '1']);
+        $page = $this->client->followRedirect();
+
+        self::assertStringContainsString('the AI gave no usable answer for wait for yours', $page->filter('[data-testid="bo-flash-error"]')->text());
+        self::assertCount(1, $page->filter('[data-state="current"]'));
+    }
+
+    public function testTheFreeAnswerSuggestsWhatTheShopHoldsAndSaysWhatAnUnknownTextCreates(): void
+    {
+        ['series' => $series] = $this->analysedSeries();
+        $uri = '/admin/catalog-assistant/series/'.$series;
+
+        foreach (AnalysisQuestionQuery::create()->filterBySeriesId($series)->filterByStatus('open')->find() as $other) {
+            $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $other->getId(), 'choice' => str_contains((string) $other->getProposal(), '"purchasePrice":true') ? 'as-is' : 'proposed']);
+        }
+
+        // The column is the attribute of the shop the appended value belongs to
+        $repository = new SeriesRepository();
+        $model = $repository->find($series)->proposedModel;
+        $model['profile']['columns']['Taille'] = ['field' => 'attribute', 'name' => 'Taille zz'];
+        $repository->updateProposedModel($series, SupplierModelDefinition::fromArray($model));
+
+        (new SeriesRepository())->append($series, [
+            new Proposal(ProposalKind::Family, 'HELMETS', 'Famille', ['%value%' => 'HELMETS'], ['category' => ''], [], 0.0, Proposal::UNANSWERED_REASON, 9, false, [Proposal::UNANSWERED => true]),
+            new Proposal(ProposalKind::AttributeValue, 'XXL', 'Taille', ['%value%' => 'XXL', '%attribute%' => 'Taille zz'], ['value' => ''], ['XXL'], 0.0, Proposal::UNANSWERED_REASON, 1, false, [Proposal::UNANSWERED => true, 'attribute' => 'Taille zz']),
+        ]);
+        $listed = static fn (Crawler $page): array => $page->filter('datalist#'.$page->filter('[data-state="current"] input[list]')->attr('list').' option')->each(static fn (Crawler $option): string => (string) $option->attr('value'));
+
+        $page = $this->get($uri);
+        $current = $page->filter('[data-state="current"]');
+
+        self::assertContains('Casques zz > Jet zz', $listed($page));
+        self::assertCount(2, $page->filter('datalist'), 'one list for the categories, one for the attribute');
+        self::assertStringContainsString('creates a new category', $current->filter('[data-testid="catalog-assistant-series-category-help"]')->text());
+
+        $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $current->attr('data-question'), 'answer' => ['category' => 'Casques zz']]);
+        $page = $this->get($uri);
+        $current = $page->filter('[data-state="current"]');
+
+        self::assertEqualsCanonicalizing(['S', 'M', 'L', '2XL zz'], $listed($page));
+        self::assertStringContainsString('is created at import', $current->filter('[data-testid="catalog-assistant-series-value-help"]')->text());
+    }
+
+    public function testTheDepositSaysThatANewAnalysisIsBilledForWhatTheAiLeft(): void
+    {
+        ['series' => $series, 'deposit' => $deposit] = $this->analysedSeries();
+        $uri = '/admin/catalog-assistant/deposit/'.$deposit;
+
+        $page = $this->get($uri);
+
+        self::assertCount(0, $page->filter('[data-testid="catalog-assistant-deposit-asked-again"], [data-testid="catalog-assistant-deposit-unmatched-values"]'));
+
+        (new SeriesRepository())->append($series, [new Proposal(ProposalKind::Family, 'HELMETS', 'Famille', ['%value%' => 'HELMETS'], ['category' => ''], [], 0.0, Proposal::UNANSWERED_REASON, 9, false, [Proposal::UNANSWERED => true])]);
+        $run = AnalysisRunQuery::create()->filterByDepositId($deposit)->findOne();
+        $run->setOutcome((string) json_encode(['unmatchedValues' => 7] + json_decode((string) $run->getOutcome(), true)))->save();
+
+        $page = $this->get($uri);
+
+        self::assertStringContainsString('about the 1 value(s) it gave no usable answer for: this call is billed', $page->filter('[data-testid="catalog-assistant-deposit-asked-again"]')->text());
+        self::assertStringContainsString('7 value(s) were left without a match', $page->filter('[data-testid="catalog-assistant-deposit-unmatched-values"]')->text());
+    }
+
+    public function testALongSeriesAnnouncesTheNextQuestionsOnlyAndCountsTheOthers(): void
+    {
+        ['series' => $series] = $this->analysedSeries();
+        $repository = new SeriesRepository();
+        $repository->append($series, array_map(static fn (int $number): Proposal => new Proposal(ProposalKind::Family, 'LOST '.$number, 'Famille', ['%value%' => 'LOST '.$number], ['category' => ''], [], 0.0, Proposal::UNANSWERED_REASON, 0, false, [Proposal::UNANSWERED => true]), range(1, 30)));
+        $open = \count($repository->find($series)->openQuestions());
+
+        $page = $this->get('/admin/catalog-assistant/series/'.$series);
+
+        self::assertCount(20, $page->filter('[data-state="next"]'));
+        self::assertStringContainsString(($open - 21).' more question(s) follow', $page->filter('[data-testid="catalog-assistant-series-more"]')->text());
+    }
+
+    public function testTheDepositSaysWhatBecomesOfTheValuesBeyondTheBounds(): void
+    {
+        ['deposit' => $deposit] = $this->analysedSeries();
+        $uri = '/admin/catalog-assistant/deposit/'.$deposit;
+
+        self::assertCount(0, $this->get($uri)->filter('[data-testid="catalog-assistant-deposit-beyond-bounds"]'));
+
+        $run = AnalysisRunQuery::create()->filterByDepositId($deposit)->findOne();
+        $run->setOutcome((string) json_encode(['deferredValues' => 4, 'deferredReferences' => 1, 'unmatchedValues' => 2] + json_decode((string) $run->getOutcome(), true)))->save();
+
+        self::assertStringContainsString('3 value(s) or product(s) are beyond the limits', $this->get($uri)->filter('[data-testid="catalog-assistant-deposit-beyond-bounds"]')->text());
+    }
+
+    public function testTheMerchantAnswersHimselfFromTheDepositPageWithoutAnyAiCall(): void
+    {
+        $this->createTheShop();
+        $model = $this->savedModel();
+        $repository = new SupplierModelRepository();
+        $repository->save($repository->find((int) $model->id)->withUnmatched([['kind' => 'family', 'column' => 'Famille', 'value' => 'GANTS HIVER', 'attribute' => null]]));
+        $deposit = $this->depositFiles(['acme_tarif_2026.csv' => "REF;Désignation;Famille\nCA-1;Gants;GANTS HIVER\n"], (string) $model->id);
+        $uri = '/admin/catalog-assistant/deposit/'.$deposit;
+        $state = static fn (): array => [AnalysisSeriesQuery::create()->count(), $repository->find((int) $model->id)->unmatched];
+
+        self::assertStringContainsString('1 value(s) were left without a match', $this->get($uri)->filter('[data-testid="catalog-assistant-deposit-unmatched-values"]')->text());
+        $this->assertWriteIsGuarded($uri.'/answer-myself', 'CREATE', [], $state);
+
+        $this->post($uri.'/answer-myself', ['_token' => $this->token()]);
+
+        self::assertSame([], $repository->find((int) $model->id)->unmatched);
+
+        $page = $this->get($uri);
+        self::assertCount(0, $page->filter('[data-testid="catalog-assistant-deposit-unmatched-values"]'));
+        $link = (string) $page->filter('[data-testid="catalog-assistant-deposit-waiting-series"]')->attr('href');
+
+        $series = $this->get($link);
+        self::assertStringContainsString('GANTS HIVER', $series->filter('[data-state="current"]')->text());
+        self::assertCount(0, $series->filter('[data-testid="catalog-assistant-series-rows"]'), 'no count of lines is made up');
+    }
+
+    public function testASeriesAskedFromTheDepositPageLeadsBackToItsDeposit(): void
+    {
+        $this->createTheShop();
+        $model = $this->savedModel();
+        $repository = new SupplierModelRepository();
+        $repository->save($repository->find((int) $model->id)->withUnmatched([['kind' => 'family', 'column' => 'Famille', 'value' => 'GANTS HIVER', 'attribute' => null]]));
+        $deposit = $this->depositFiles(['acme_tarif_2026.csv' => "REF;Désignation;Famille\nCA-1;Gants;GANTS HIVER\n"], (string) $model->id);
+        (new AnalysisRun())->setDepositId($deposit)->setStatus('done')->setLocale('fr_FR')->setRetryLater(false)->setOutcome('{"status":"recognized","unmatchedValues":1}')->save();
+
+        $this->post('/admin/catalog-assistant/deposit/'.$deposit.'/answer-myself', ['_token' => $this->token()]);
+        $series = (int) AnalysisSeriesQuery::create()->findOne()->getId();
+        $question = AnalysisQuestionQuery::create()->filterBySeriesId($series)->findOne();
+        $this->post('/admin/catalog-assistant/series/'.$series.'/answer', ['_token' => $this->token(), 'question' => (string) $question->getId(), 'answer' => ['category' => 'Gants zz']]);
+        $this->post('/admin/catalog-assistant/series/'.$series.'/finish', ['_token' => $this->token()]);
+
+        self::assertStringEndsWith('/admin/catalog-assistant/deposit/'.$deposit, (string) $this->client->getResponse()->headers->get('Location'));
+    }
+
+    public function testTheDepositCountsNoValueWhoseColumnWasCorrected(): void
+    {
+        $this->createTheShop();
+        $model = $this->savedModel();
+        $repository = new SupplierModelRepository();
+        $saved = $repository->find((int) $model->id)->withUnmatched([['kind' => 'family', 'column' => 'Famille', 'value' => 'GANTS HIVER', 'attribute' => null]]);
+        $profile = $saved->profile;
+        $profile['columns']['Famille'] = ['field' => 'feature', 'name' => 'Famille'];
+        $repository->save($saved->withChanges(['profile' => $profile]));
+        $deposit = $this->depositFiles(['acme_tarif_2026.csv' => "REF;Désignation;Famille\nCA-1;Gants;GANTS HIVER\n"], (string) $model->id);
+
+        self::assertCount(0, $this->get('/admin/catalog-assistant/deposit/'.$deposit)->filter('[data-testid="catalog-assistant-deposit-unmatched-values"]'));
     }
 
     public function testAnotherAnswerOfTheListIsTakenByItsPlaceInTheChoicesOfTheQuestion(): void

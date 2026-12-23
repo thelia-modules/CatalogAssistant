@@ -18,6 +18,12 @@ use CatalogAssistant\Absence\AbsentProducts;
 use CatalogAssistant\Absence\FileListRepository;
 use CatalogAssistant\Absence\FileReferenceCollector;
 use CatalogAssistant\Absence\SupplierImports;
+use CatalogAssistant\Ai\StructuredCaller;
+use CatalogAssistant\Analysis\AnswerApplier;
+use CatalogAssistant\Analysis\NewValueResolver;
+use CatalogAssistant\Analysis\ProfileRows;
+use CatalogAssistant\Analysis\UnmatchedValues;
+use CatalogAssistant\Analysis\ValueMatcher;
 use CatalogAssistant\Deposit\DepositImport;
 use CatalogAssistant\Deposit\DepositRefused;
 use CatalogAssistant\Deposit\DepositRepository;
@@ -34,8 +40,10 @@ use CatalogAssistant\Merge\WorkFileStore;
 use CatalogAssistant\Merge\WorkSourceOpener;
 use CatalogAssistant\Merge\WorkTable;
 use CatalogAssistant\Profile\ProfileGenerator;
+use CatalogAssistant\Referential\ShopReferential;
 use CatalogAssistant\Supplier\InvalidSupplierModel;
 use CatalogAssistant\Supplier\SupplierModelRepository;
+use CatalogAssistant\Tests\Ai\ScriptedGateway;
 use CatalogAssistant\Tests\Integration\RecordingJobStarter;
 use CatalogAssistant\Tests\Integration\Writing\RecordingBus;
 use CsvImporter\Admin\ImageArchiveExtractor;
@@ -76,7 +84,18 @@ trait PreparesImports
             new FileListRepository(),
             new AbsentProducts(),
             new SupplierImports($models),
+            unmatched: new UnmatchedValues($this->silentResolver($opener ?? new ReaderFactoryWorkSourceOpener(new ReaderFactory())), new ShopReferential()),
         );
+    }
+
+    /**
+     * The resolver as the import uses it: it reads the files, it asks the AI nothing.
+     */
+    private function silentResolver(WorkSourceOpener $opener): NewValueResolver
+    {
+        $rules = new RuleSetFactory(new NumberParser());
+
+        return new NewValueResolver($opener, $rules, new ValueMatcher(new StructuredCaller(new ScriptedGateway([]))), new AnswerApplier(), new ProfileRows($opener, $rules), new ProfileGenerator(new MappingValidator(), $rules));
     }
 
     protected function launcher(?RecordingBus $bus = null): DepositImportLauncher

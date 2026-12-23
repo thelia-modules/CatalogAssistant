@@ -87,6 +87,19 @@ final class AiCallFailed extends \RuntimeException
         return new self(AiFailureReason::InvalidOutput, false, 'The AI answered twice with a result the module could not use. Try again, and tell the person who looks after the shop if it lasts.', $previous);
     }
 
+    /**
+     * The answer reached the output limit: the same request would be cut again, the caller asks for less.
+     */
+    public static function answerCut(): self
+    {
+        return new self(AiFailureReason::AnswerCut, false, 'The answer of the AI was cut: it reached the output limit.');
+    }
+
+    public static function noUsableValue(): self
+    {
+        return new self(AiFailureReason::InvalidOutput, false, 'The AI gave no usable answer for the new values: the analysis stopped early and nothing was written. Start it again later, or check the model set up for this feature.');
+    }
+
     public static function keyUnreadable(?\Throwable $previous = null): self
     {
         return new self(AiFailureReason::Other, false, 'The key of the AI connection cannot be read. Enter it again in the AI settings of Thelia.', $previous);

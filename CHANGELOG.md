@@ -4,6 +4,24 @@
 
 Run `php Thelia module:refresh` after the update: it applies `Config/update/1.1.0.sql`, which adds two tables (see the README for what to do after it).
 
+### Fixed
+
+- A new family, attribute value or product that the AI answers wrongly twice no longer fails the whole analysis, nor loses the other answers it paid for. It becomes a question that proposes nothing and that only the merchant can answer: it is never accepted with the others, the series cannot be finished without it, and an import of the supplier is refused while it waits, whichever series holds it. It takes none of the 20 places of the questions of a series. It is asked to the AI again, and billed again, only when the merchant starts another analysis, and the deposit page says so.
+- The AI that answers nothing usable is no longer paid for every value: after two requests in a row without one right answer, the analysis stops. With no right answer at all, it fails and can be started again. Otherwise the right answers are kept and the other values are left for another analysis; the import of files that hold them is refused until then, by the worker, with its message on the deposit page. The merchant can also answer for them himself from the deposit page, without any AI call. One analysis sends 80 matching requests at most, each asked twice at most.
+- An answer cut at the output limit no longer stops the analysis as a safety refusal: the request is halved, twice at most. An answer out of the expected shape is asked again like any refused answer.
+- What the merchant answers, or a series he finishes, while the AI answers is no longer overwritten, and new questions never go into a finished series.
+- When the merchant corrects a column the AI read as a category or an attribute, the categories or values already settled for it are no longer written in the other field, whatever the order of the answers.
+- What the merchant answers while a feature proposal is being applied to the same supplier is no longer overwritten.
+- A value left without a match, or asked without any answer of the AI, no longer waits once its column is read another way: no question, no count, no refused import, and no category path written in a feature. It waits again if the column is read back.
+- The questions made by "answer them yourself" lead back to their deposit when its analysis had asked none, so that finishing the series returns to it.
+- An unknown supplier analysed again still says how many values were left without a match.
+- The deposit page says how many values or products are beyond the limits of one analysis, and what the import does with them.
+- The series page announces 20 upcoming questions at most, and holds one list of suggestions for the categories and one per attribute.
+- The cost of an answer paid for, then blocked by a safety check, is counted.
+- The free answer of a question suggests the categories of the shop, or the values of the attribute, and says that an unknown path creates a category.
+- A reason longer than 500 characters is cut instead of refusing the answer.
+- Each refused answer of the AI is written to the log of the shop, with its usage, the try, the AI usage log row and why it was refused, without the answer nor data of the supplier.
+
 ### Added
 
 - A monthly AI spending ceiling for the module, all its usages together, set on the home page of the assistant: 2 US dollars by default, empty or 0 for none. The page shows what was spent this month. **A shop that updates gets the default ceiling.**

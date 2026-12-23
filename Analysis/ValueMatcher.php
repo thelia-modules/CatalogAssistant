@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace CatalogAssistant\Analysis;
 
 use CatalogAssistant\Ai\AiCallFailed;
+use CatalogAssistant\Ai\AiFailureReason;
 use CatalogAssistant\Ai\StructuredCall;
 use CatalogAssistant\Ai\StructuredCaller;
 use CatalogAssistant\Ai\UntrustedText;
@@ -41,6 +42,8 @@ final readonly class ValueMatcher
 {
     public const USAGE = 'catalogassistant.value_matching';
 
+    private const MAXIMUM_REASON_LENGTH = 500;
+
     private const SYSTEM = <<<'TEXT'
         You help a merchant file the new values of a supplier file into an online shop. You receive, as documents, a list of values to match (one JSON object per line, with an "id"), then the categories and attributes of the shop, then settings of the merchant.
 
@@ -50,7 +53,8 @@ final readonly class ValueMatcher
         - kind "family": "target" is the category of the shop that the family belongs in, written as its full path like "Helmets > Jet". When no category of the shop fits, give the path of a new category: the generic level first, then the specific one. Never a promotional, new-arrival or brand category, never one named in the exclusions of the merchant nor under one.
         - kind "reference": the value is the reference of a product and "title" its title; "target" is the category the product belongs in, with the same rules as for a family.
         - kind "attribute_value": "target" is the value of that attribute that already exists in the shop and means the same thing, written exactly as the shop writes it, or null when none does. Never invent a value.
-        "alternatives" holds up to three other answers worth offering to the merchant, with the same rules. "associated" holds the other categories of the shop, by their full path, that a family or a product also belongs in, only when you are certain of each; an empty list otherwise, and never a category the shop does not hold. "certainty" is your honest confidence between 0 and 1; "reason" is one short sentence.
+        "alternatives" holds up to three other answers worth offering to the merchant, with the same rules. "associated" holds the other categories of the shop, by their full path, that a family or a product also belongs in, only when you are certain of each; an empty list otherwise, and never a category the shop does not hold. "certainty" is your honest confidence between 0 and 1; "reason" is one short sentence, never empty.
+        For the kinds "family" and "reference", "target" is never null nor empty: always a path of 1 to %d levels and at most %d characters, the levels separated by " > ".
         TEXT;
 
     public function __construct(private StructuredCaller $caller)
@@ -58,20 +62,31 @@ final readonly class ValueMatcher
     }
 
     /**
+     * A value that no try answers rightly does not fail the others: it is returned as unanswered, never guessed. A
+     * request whose answer is cut is halved. After requests in a row without one right answer, or past the number of
+     * requests of an analysis, nothing more is paid: the values left are returned as deferred.
+     *
      * @param list<MatchItem> $items
      *
-     * @throws AiCallFailed
+     * @throws AiCallFailed when the AI cannot be called (provider, budget, ceiling), or when the run stops without one right answer
      */
     public function match(array $items, ShopIndex $shop, string $locale, SupplierModelDefinition $model, ?string $reasonLocale = null): MatchOutcome
     {
         $results = [];
+        $unanswered = [];
+        // The values of the last requests without one right answer: unanswered if a right one follows, deferred if the run stops
+        $wasted = [];
+        $wastedRequests = 0;
         $cost = '0';
         $requests = 0;
+        $queue = array_map(static fn (array $batch): array => [$batch, 0], $this->batches($items));
 
-        foreach ($this->batches($items) as $batch) {
+        while ([] !== $queue && $wastedRequests < AnalysisBounds::MATCHING_REQUESTS_WITHOUT_ANSWER && $requests < AnalysisBounds::MATCHING_REQUESTS_PER_ANALYSIS) {
+            [$batch, $halvings] = array_shift($queue);
             ++$requests;
             $answers = [];
             $lines = [];
+            $mayHalve = $halvings < AnalysisBounds::MATCHING_HALVINGS && \count($batch) > 1;
 
             foreach ($batch as $position => $item) {
                 $lines[] = json_encode(array_filter([
@@ -90,27 +105,73 @@ final readonly class ValueMatcher
                 UntrustedText::from('merchant settings', \sprintf("Language of the shop: %s\nCategories never to propose, nor anything below them: %s", $locale, [] === $shop->exclusions ? 'none' : implode(' | ', $shop->exclusions))),
             ]);
 
-            $result = $this->caller->call(
-                new StructuredCall(
-                    self::USAGE,
-                    self::SYSTEM,
-                    \sprintf('Match the %d values of the documents. Write every reason in the language %s.', \count($batch), LanguageName::of($reasonLocale ?? $locale)),
-                    array_values($contents),
-                    AnalysisSchemas::valueMatching(),
-                    AnalysisBounds::MATCHING_OUTPUT_TOKENS,
-                ),
-                function (array $data) use ($batch, $shop, $model, &$answers): array {
-                    [$errors, $answers] = $this->check($data, $batch, $shop, $model);
+            try {
+                $result = $this->caller->call(
+                    new StructuredCall(
+                        self::USAGE,
+                        \sprintf(self::SYSTEM, CategoryPaths::MAXIMUM_DEPTH, CategoryPaths::MAXIMUM_LENGTH),
+                        \sprintf('Match the %d values of the documents. Write every reason in the language %s.', \count($batch), LanguageName::of($reasonLocale ?? $locale)),
+                        array_values($contents),
+                        AnalysisSchemas::valueMatching(),
+                        AnalysisBounds::MATCHING_OUTPUT_TOKENS,
+                        errorsHoldNoData: true,
+                        stopWhenCut: $mayHalve,
+                    ),
+                    function (array $data) use ($batch, $shop, $model, &$answers): array {
+                        [$errors, $right] = $this->check($data, $batch, $shop, $model);
+                        // The right answers of both tries are kept, those of the second one first
+                        $answers = $right + $answers;
 
-                    return $errors;
-                },
-            );
+                        return $errors;
+                    },
+                );
+                $cost = bcadd($cost, $result->cost, 6);
+            } catch (AiCallFailed $failure) {
+                $cost = bcadd($cost, $failure->cost, 6);
 
-            $cost = bcadd($cost, $result->cost, 6);
-            array_push($results, ...$answers);
+                if (AiFailureReason::AnswerCut === $failure->reason) {
+                    $halves = array_chunk($batch, (int) ceil(\count($batch) / 2));
+                    array_unshift($queue, ...array_map(static fn (array $half): array => [$half, $halvings + 1], $halves));
+
+                    continue;
+                }
+
+                if (AiFailureReason::InvalidOutput !== $failure->reason) {
+                    throw $failure->withCost($cost);
+                }
+            }
+
+            $missed = [];
+
+            foreach ($batch as $position => $item) {
+                if (isset($answers[$position + 1])) {
+                    $results[] = $answers[$position + 1];
+                } else {
+                    $missed[] = $item;
+                }
+            }
+
+            if ([] === $answers) {
+                ++$wastedRequests;
+                array_push($wasted, ...$missed);
+
+                continue;
+            }
+
+            array_push($unanswered, ...$wasted, ...$missed);
+            $wasted = [];
+            $wastedRequests = 0;
         }
 
-        return new MatchOutcome($results, $cost, $requests);
+        $stopped = $wastedRequests >= AnalysisBounds::MATCHING_REQUESTS_WITHOUT_ANSWER;
+
+        if ($stopped && [] === $results) {
+            throw AiCallFailed::noUsableValue()->withCost($cost);
+        }
+
+        $deferred = array_merge($stopped ? $wasted : [], ...array_column($queue, 0));
+
+        return new MatchOutcome($results, $cost, $requests, $stopped ? $unanswered : [...$unanswered, ...$wasted], $deferred);
     }
 
     /**
@@ -155,7 +216,7 @@ final readonly class ValueMatcher
      * @param array<string, mixed> $data
      * @param list<MatchItem>      $batch
      *
-     * @return array{0: list<string>, 1: list<MatchResult>}
+     * @return array{0: list<string>, 1: array<int, MatchResult>} the errors, and the right answers by id
      */
     private function check(array $data, array $batch, ShopIndex $shop, SupplierModelDefinition $model): array
     {
@@ -176,6 +237,11 @@ final readonly class ValueMatcher
             if (!\is_int($id) || $id < 1 || $id > \count($batch) || isset($seen[$id])) {
                 $errors[] = $at.': "id" is one of the ids given, used once';
 
+                // An id used twice says nothing sure about either of its answers
+                if (\is_int($id)) {
+                    unset($results[$id]);
+                }
+
                 continue;
             }
 
@@ -184,18 +250,21 @@ final readonly class ValueMatcher
             $certainty = $match['certainty'] ?? null;
             $reason = $match['reason'] ?? null;
 
-            if ((!\is_int($certainty) && !\is_float($certainty)) || $certainty < 0 || $certainty > 1 || !\is_string($reason) || '' === trim($reason) || mb_strlen($reason) > 500) {
+            if ((!\is_int($certainty) && !\is_float($certainty)) || $certainty < 0 || $certainty > 1 || !\is_string($reason) || '' === trim($reason)) {
                 $errors[] = $at.': a "certainty" between 0 and 1 and a "reason" of one sentence are needed';
 
                 continue;
             }
 
+            // A long reason is cut, not refused: it only explains the answer
+            $reason = mb_strlen(trim($reason)) > self::MAXIMUM_REASON_LENGTH ? mb_substr(trim($reason), 0, self::MAXIMUM_REASON_LENGTH - 3).'...' : trim($reason);
+
             $result = ProposalKind::AttributeValue === $item->kind
-                ? $this->attributeResult($at, $match, $item, $shop, $model, (float) $certainty, trim($reason), $errors)
-                : $this->categoryResult($at, $match, $item, $shop, $model->certaintyThreshold, (float) $certainty, trim($reason), $errors);
+                ? $this->attributeResult($at, $match, $item, $shop, $model, (float) $certainty, $reason, $errors)
+                : $this->categoryResult($at, $match, $item, $shop, $model->certaintyThreshold, (float) $certainty, $reason, $errors);
 
             if (null !== $result) {
-                $results[] = $result;
+                $results[$id] = $result;
             }
         }
 
@@ -205,7 +274,7 @@ final readonly class ValueMatcher
             $errors[] = 'matches: no answer for the ids '.implode(', ', $missing);
         }
 
-        return [$errors, [] === $errors ? $results : []];
+        return [$errors, $results];
     }
 
     /**

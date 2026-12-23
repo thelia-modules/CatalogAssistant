@@ -27,6 +27,8 @@ use CatalogAssistant\Tests\Ai\ScriptedGateway;
 use CatalogAssistant\Tests\TemporaryDirectory;
 use CsvImporter\Mapping\MappingValidator;
 use PHPUnit\Framework\TestCase;
+use Thelia\Domain\Ai\AiFinishReason;
+use Thelia\Domain\Ai\AiResponse;
 use Thelia\Domain\Ai\Exception\AiBudgetExceededException;
 use Thelia\Domain\Ai\Exception\InactiveAiUsageException;
 use Thelia\Domain\Ai\UntrustedSource;
@@ -206,7 +208,7 @@ final class NewValueResolverTest extends TestCase
     {
         $count = 230;
         $lines = [...$this->knownLines(), ...array_map(static fn (int $number): string => \sprintf('N-%d;Casque;FAMILY %d;M;80,00', $number, $number), range(1, $count))];
-        $answer = static fn (int $size): \Thelia\Domain\Ai\AiResponse => self::matchesAnswer(array_map(static fn (int $id): array => ['id' => $id, 'target' => 'Casques > Jet', 'alternatives' => [], 'certainty' => 0.9, 'reason' => 'Helmets'], range(1, $size)));
+        $answer = static fn (int $size): AiResponse => self::matchesAnswer(array_map(static fn (int $id): array => ['id' => $id, 'target' => 'Casques > Jet', 'alternatives' => [], 'certainty' => 0.9, 'reason' => 'Helmets'], range(1, $size)));
         $gateway = new ScriptedGateway([$answer(100), $answer(100), $answer(30)]);
 
         $resolution = $this->resolver($gateway)->resolve($this->acme(), $this->deposit($lines), $this->index(), 'fr_FR');
@@ -258,6 +260,88 @@ final class NewValueResolverTest extends TestCase
 
         self::assertSame([], $again->requests, 'a product whose category is known is not asked again');
         self::assertSame([], $second->proposals);
+    }
+
+    public function testAValueAnsweredWronglyTwiceDoesNotLoseTheOthers(): void
+    {
+        $lines = [...$this->knownLines(), 'X-1-M;A;ALPHA;M;80,00', 'X-2-M;B;BRAVO;M;80,00', 'X-3-M;C;CHARLIE;M;80,00'];
+        $match = static fn (int $id, ?string $target): array => ['id' => $id, 'target' => $target, 'alternatives' => [], 'certainty' => 0.5, 'reason' => 'Because '.$target];
+        $gateway = new ScriptedGateway([
+            ScriptedGateway::structured(['matches' => [$match(1, 'Casques > Jet'), $match(2, null)]], '0.001500'),
+            ScriptedGateway::structured(['matches' => [$match(1, null), $match(2, null), $match(3, 'Gants > Été')]], '0.002000'),
+        ]);
+
+        $resolution = $this->resolver($gateway)->resolve($this->acme(), $this->deposit($lines), $this->index(), 'fr_FR');
+
+        self::assertCount(2, $gateway->requests, 'never a third try');
+        self::assertSame('0.003500', $resolution->cost);
+        self::assertSame(['ALPHA', 'CHARLIE', 'BRAVO'], array_map(static fn ($proposal): string => $proposal->subject, $resolution->proposals));
+        self::assertSame(['category' => 'Casques > Jet'], $resolution->proposals[0]->answer, 'right on the first try only');
+        self::assertSame(['category' => 'Gants > Été'], $resolution->proposals[1]->answer, 'right on the second try only');
+        self::assertFalse($resolution->proposals[1]->isUnanswered());
+
+        $unanswered = $resolution->proposals[2];
+
+        self::assertTrue($unanswered->isUnanswered());
+        self::assertTrue($unanswered->mustBeAnswered());
+        self::assertSame(['category' => ''], $unanswered->answer, 'nothing is guessed');
+        self::assertSame(0.0, $unanswered->certainty);
+        self::assertSame('In which category does the family "%value%" go?', $unanswered->label());
+        self::assertEquals($this->acme(), $resolution->model, 'nothing is applied');
+    }
+
+    public function testAnswersThatHoldNothingUsableLeaveEveryValueToTheMerchantAndCountTheCost(): void
+    {
+        $lines = [...$this->knownLines(), 'X-1-3XL;A;ALPHA;3XL;80,00'];
+        $gateway = new ScriptedGateway([ScriptedGateway::text('no structure'), ScriptedGateway::structured(['other' => 1], '0.002000')]);
+
+        $resolution = $this->resolver($gateway)->resolve($this->acme(), $this->deposit($lines), $this->index(), 'fr_FR');
+
+        self::assertSame('0.003000', $resolution->cost);
+        self::assertSame([], $resolution->applied);
+        self::assertSame(['ALPHA', '3XL'], array_map(static fn ($proposal): string => $proposal->subject, $resolution->proposals));
+        self::assertSame(['value' => ''], $resolution->proposals[1]->answer);
+        self::assertSame(['3XL'], $resolution->proposals[1]->choices);
+        self::assertTrue($resolution->proposals[1]->isUnanswered());
+    }
+
+    public function testAnIdAnsweredTwiceKeepsNeitherAnswer(): void
+    {
+        $lines = [...$this->knownLines(), 'X-1-M;A;ALPHA;M;80,00'];
+        $match = static fn (string $target): array => ['id' => 1, 'target' => $target, 'alternatives' => [], 'certainty' => 0.9, 'reason' => 'x'];
+        $twice = ['matches' => [$match('Casques > Jet'), $match('Gants > Été')]];
+        $gateway = new ScriptedGateway([ScriptedGateway::structured($twice), ScriptedGateway::structured($twice)]);
+
+        $resolution = $this->resolver($gateway)->resolve($this->acme(), $this->deposit($lines), $this->index(), 'fr_FR');
+
+        self::assertSame([], $resolution->applied);
+        self::assertTrue($resolution->proposals[0]->isUnanswered());
+    }
+
+    public function testALongReasonIsCutRatherThanRefused(): void
+    {
+        $lines = [...$this->knownLines(), 'X-1-M;A;ALPHA;M;80,00'];
+        $gateway = new ScriptedGateway([self::matchesAnswer([['id' => 1, 'target' => 'Casques > Jet', 'alternatives' => [], 'certainty' => 0.5, 'reason' => str_repeat('é', 900)]])]);
+
+        $resolution = $this->resolver($gateway)->resolve($this->acme(), $this->deposit($lines), $this->index(), 'fr_FR');
+
+        self::assertCount(1, $gateway->requests);
+        self::assertSame(500, mb_strlen($resolution->proposals[0]->reason));
+        self::assertStringEndsWith('...', $resolution->proposals[0]->reason);
+        self::assertStringContainsString('"target" is never null nor empty: always a path of 1 to 8 levels', $gateway->requests[0]->system);
+    }
+
+    public function testTheBudgetStillStopsTheAnalysisAfterARefusedAnswer(): void
+    {
+        $lines = [...$this->knownLines(), 'X-1-M;A;ALPHA;M;80,00'];
+        $gateway = new ScriptedGateway([self::matchesAnswer([]), new AiBudgetExceededException(ValueMatcher::USAGE)]);
+
+        try {
+            $this->resolver($gateway)->resolve($this->acme(), $this->deposit($lines), $this->index(), 'fr_FR');
+            self::fail('The budget stops the analysis.');
+        } catch (AiCallFailed $failed) {
+            self::assertSame(AiFailureReason::BudgetExceeded, $failed->reason);
+        }
     }
 
     public function testAnExhaustedBudgetAndAnInactiveUsageGiveAReadableFailure(): void
@@ -318,5 +402,101 @@ final class NewValueResolverTest extends TestCase
         $gateway = new ScriptedGateway([self::matchesAnswer([['id' => 1, 'target' => 'Casques > Jet', 'alternatives' => [], 'certainty' => 0.9, 'reason' => 'Certain']])]);
 
         self::assertSame([], $this->resolver($gateway)->resolve($this->acme(), $this->deposit($lines), $this->index(), 'fr_FR')->applied[0]->details);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function newFamilies(int $count): array
+    {
+        return [...$this->knownLines(), ...array_map(static fn (int $number): string => \sprintf('N-%d-M;Casque;FAMILY %04d;M;80,00', $number, $number), range(1, $count))];
+    }
+
+    private static function rightAnswers(int $count): AiResponse
+    {
+        return self::matchesAnswer(array_map(static fn (int $id): array => ['id' => $id, 'target' => 'Casques > Jet', 'alternatives' => [], 'certainty' => 0.9, 'reason' => 'Helmets'], range(1, $count)));
+    }
+
+    public function testRequestsInARowWithoutOneRightAnswerStopTheAnalysisBeforeTheOthersArePaid(): void
+    {
+        $gateway = new ScriptedGateway([self::matchesAnswer([]), self::matchesAnswer([]), self::matchesAnswer([]), self::matchesAnswer([])]);
+
+        try {
+            $this->resolver($gateway)->resolve($this->acme(), $this->deposit($this->newFamilies(350)), $this->index(), 'fr_FR');
+            self::fail('Nothing usable at all must fail.');
+        } catch (AiCallFailed $failed) {
+            self::assertSame(AiFailureReason::InvalidOutput, $failed->reason);
+            self::assertStringContainsString('stopped early', $failed->getMessage());
+            self::assertSame('0.004000', $failed->cost);
+        }
+
+        self::assertCount(4, $gateway->requests, 'two requests of two tries, the two others are not sent');
+    }
+
+    public function testTheRightAnswersGottenBeforeTheStopAreKeptAndTheRestIsLeftForAnotherAnalysis(): void
+    {
+        $gateway = new ScriptedGateway([self::rightAnswers(100), self::matchesAnswer([]), self::matchesAnswer([]), self::matchesAnswer([]), self::matchesAnswer([])]);
+
+        $resolution = $this->resolver($gateway)->resolve($this->acme(), $this->deposit($this->newFamilies(350)), $this->index(), 'fr_FR');
+
+        self::assertCount(5, $gateway->requests);
+        self::assertCount(100, $resolution->applied);
+        self::assertSame([], $resolution->proposals, 'no mass of questions');
+        self::assertSame(250, $resolution->deferredValues);
+        self::assertCount(250, $resolution->left);
+        self::assertSame(['kind' => 'family', 'column' => 'Famille', 'value' => 'FAMILY 0101', 'attribute' => null], $resolution->left[0]);
+    }
+
+    public function testARightAnswerStartsTheCountOfRequestsWithoutOneAgain(): void
+    {
+        $gateway = new ScriptedGateway([self::matchesAnswer([]), self::matchesAnswer([]), self::rightAnswers(100), self::matchesAnswer([]), self::matchesAnswer([]), self::rightAnswers(50)]);
+
+        $resolution = $this->resolver($gateway)->resolve($this->acme(), $this->deposit($this->newFamilies(350)), $this->index(), 'fr_FR');
+
+        self::assertCount(6, $gateway->requests);
+        self::assertCount(150, $resolution->applied);
+        self::assertCount(200, $resolution->proposals);
+        self::assertSame([], $resolution->left);
+    }
+
+    public function testACutAnswerHalvesTheRequestInsteadOfAskingTheSameAgain(): void
+    {
+        foreach ([ScriptedGateway::refusedByTheCore(), ScriptedGateway::text('{"matches": [', AiFinishReason::MaxTokens)] as $cut) {
+            $gateway = new ScriptedGateway([$cut, self::rightAnswers(50), self::rightAnswers(50)]);
+
+            $resolution = $this->resolver($gateway)->resolve($this->acme(), $this->deposit($this->newFamilies(100)), $this->index(), 'fr_FR');
+
+            self::assertCount(3, $gateway->requests);
+            self::assertSame(50, substr_count($gateway->requests[1]->untrustedContents[0]->content, '"kind":"family"'));
+            self::assertCount(100, $resolution->applied);
+            self::assertSame(3, $resolution->requests);
+        }
+    }
+
+    public function testARequestIsHalvedTwiceAtMost(): void
+    {
+        $gateway = new ScriptedGateway(array_map(static fn (): \Throwable => ScriptedGateway::refusedByTheCore(), range(1, 10)));
+
+        try {
+            $this->resolver($gateway)->resolve($this->acme(), $this->deposit($this->newFamilies(100)), $this->index(), 'fr_FR');
+            self::fail('Nothing usable at all must fail.');
+        } catch (AiCallFailed $failed) {
+            self::assertSame(AiFailureReason::InvalidOutput, $failed->reason);
+        }
+
+        self::assertCount(6, $gateway->requests, '100, 50, then the two quarters of the first half, twice each');
+    }
+
+    public function testTheRequestsOfOneAnalysisAreBounded(): void
+    {
+        // Each hundred values takes seven requests: cut, cut, right, right, cut, right, right
+        $hundred = static fn (): array => [ScriptedGateway::refusedByTheCore(), ScriptedGateway::refusedByTheCore(), self::rightAnswers(25), self::rightAnswers(25), ScriptedGateway::refusedByTheCore(), self::rightAnswers(25), self::rightAnswers(25)];
+        $gateway = new ScriptedGateway(array_merge(...array_map($hundred, range(1, 13))));
+
+        $resolution = $this->resolver($gateway)->resolve($this->acme(), $this->deposit($this->newFamilies(1300)), $this->index(), 'fr_FR');
+
+        self::assertCount(80, $gateway->requests);
+        self::assertCount(1125, $resolution->applied);
+        self::assertSame(175, $resolution->deferredValues);
     }
 }

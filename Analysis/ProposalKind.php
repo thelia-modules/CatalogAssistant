@@ -44,6 +44,19 @@ enum ProposalKind: string
     }
 
     /**
+     * The sentence of a value the AI gave no usable answer for. Only values of a column have one.
+     */
+    public function unansweredTemplate(): string
+    {
+        return match ($this) {
+            self::Family => 'In which category does the family "%value%" go?',
+            self::Reference => 'In which category do the products of the reference "%value%" (%title%) go?',
+            self::AttributeValue => 'Which value of the attribute "%attribute%" is "%value%"?',
+            default => $this->template(),
+        };
+    }
+
+    /**
      * @return list<string>
      */
     public static function templates(): array
@@ -53,6 +66,7 @@ enum ProposalKind: string
         foreach (self::cases() as $kind) {
             $templates[] = $kind->template(false);
             $templates[] = $kind->template(true);
+            $templates[] = $kind->unansweredTemplate();
         }
 
         return array_values(array_unique($templates));

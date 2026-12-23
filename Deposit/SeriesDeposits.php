@@ -33,6 +33,11 @@ final readonly class SeriesDeposits
         return null === $depositId ? null : $this->deposits->find($depositId);
     }
 
+    public function link(int $depositId, int $seriesId): void
+    {
+        $this->runs->linkSeries($depositId, $seriesId);
+    }
+
     public function attachFinishedModel(int $seriesId, int $supplierModelId): void
     {
         $depositId = $this->runs->depositIdOfSeries($seriesId);

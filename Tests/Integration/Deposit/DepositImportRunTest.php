@@ -14,8 +14,11 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Tests\Integration\Deposit;
 
+use CatalogAssistant\Analysis\Proposal;
+use CatalogAssistant\Analysis\ProposalKind;
 use CatalogAssistant\Analysis\Run\AnalysisRefused;
 use CatalogAssistant\Analysis\Run\AnalysisRunRepository;
+use CatalogAssistant\Analysis\SeriesRepository;
 use CatalogAssistant\Deposit\Deposit;
 use CatalogAssistant\Deposit\DepositRefused;
 use CatalogAssistant\Deposit\DepositRepository;
@@ -101,6 +104,82 @@ final class DepositImportRunTest extends DepositTestCase
         $job->setStatus(JobStatus::Done->value)->setCreatedRows(1)->save();
 
         return $this->fresh($deposit);
+    }
+
+    public function testAnImportIsRefusedWhileAValueTheAiDidNotAnswerWaits(): void
+    {
+        $deposit = $this->simulated();
+        $series = (new SeriesRepository())->create('Acme', 'en_US', $deposit->supplierModelId, null, [new Proposal(ProposalKind::Family, 'GLOVES', 'Famille', ['%value%' => 'GLOVES'], ['category' => ''], [], 0.0, Proposal::UNANSWERED_REASON, 1, false, [Proposal::UNANSWERED => true])]);
+
+        self::assertStringContainsString('gave no usable answer', $this->refusal(fn () => $this->launcher()->import($deposit->id, 3)));
+
+        $question = (new SeriesRepository())->find($series)->openQuestions()[0];
+        (new SeriesRepository())->markAnswered($question->id, ['category' => 'Gloves']);
+
+        self::assertSame('queued', $this->launcher()->import($deposit->id, 3)->status);
+    }
+
+    public function testAValueThatWaitsInAnOlderSeriesRefusesTheImportToo(): void
+    {
+        $deposit = $this->simulated();
+        $repository = new SeriesRepository();
+        $repository->create('Acme', 'en_US', $deposit->supplierModelId, null, [new Proposal(ProposalKind::Family, 'GLOVES', 'Famille', ['%value%' => 'GLOVES'], ['category' => ''], [], 0.0, Proposal::UNANSWERED_REASON, 1, false, [Proposal::UNANSWERED => true])]);
+        $repository->create('Acme', 'en_US', $deposit->supplierModelId, null, [new Proposal(ProposalKind::Family, 'BOOTS', 'Famille', ['%value%' => 'BOOTS'], ['category' => 'Boots'], [], 0.5, 'Unsure', 1, true)]);
+
+        self::assertStringContainsString('gave no usable answer', $this->refusal(fn () => $this->launcher()->import($deposit->id, 3)));
+    }
+
+    public function testAnImportIsRefusedWhileItsFilesHoldAValueLeftWithoutAMatch(): void
+    {
+        $deposit = $this->deposited();
+        $this->leaveWithoutAMatch((int) $deposit->supplierModelId, 'CASQUES JET');
+        $this->prepare(true, $deposit->id, 3)['job']->setStatus(JobStatus::Done->value)->setCreatedRows(1)->save();
+        $starter = new RecordingJobStarter();
+        $run = $this->launcher(new RecordingBus())->import($deposit->id, 3);
+
+        self::assertSame('queued', $run->status, 'the request reads no file');
+
+        $this->runner($starter)->run($run->runId);
+
+        self::assertSame([], $starter->started);
+        self::assertSame('failed', $this->progress($run->runId)->status);
+        self::assertStringContainsString('or answer for them yourself', (string) $this->progress($run->runId)->error);
+    }
+
+    public function testAValueLeftWithoutAMatchThatTheFilesDoNotHoldRefusesNothing(): void
+    {
+        $deposit = $this->deposited();
+        $this->leaveWithoutAMatch((int) $deposit->supplierModelId, 'CASQUES MODULABLES');
+        $this->prepare(true, $deposit->id, 3)['job']->setStatus(JobStatus::Done->value)->setCreatedRows(1)->save();
+
+        $run = $this->launcher(new RecordingBus())->import($deposit->id, 3);
+        $this->runner(new RecordingJobStarter())->run($run->runId);
+
+        self::assertSame('done', $this->progress($run->runId)->status);
+    }
+
+    private function leaveWithoutAMatch(int $modelId, string $family): void
+    {
+        $repository = new SupplierModelRepository();
+        $model = $repository->find($modelId);
+        $dictionaries = $model->dictionaries;
+        unset($dictionaries['families'][$family]);
+
+        $repository->save($model->withChanges(['dictionaries' => $dictionaries])->withUnmatched([['kind' => 'family', 'column' => 'Famille', 'value' => $family, 'attribute' => null]]));
+    }
+
+    public function testAQueuedImportFailsWhenAValueStartedToWaitMeanwhile(): void
+    {
+        $deposit = $this->simulated();
+        $bus = new RecordingBus();
+        $starter = new RecordingJobStarter();
+        $run = $this->launcher($bus)->import($deposit->id, 3);
+        (new SeriesRepository())->create('Acme', 'en_US', $deposit->supplierModelId, null, [new Proposal(ProposalKind::Family, 'GLOVES', 'Famille', ['%value%' => 'GLOVES'], ['category' => ''], [], 0.0, Proposal::UNANSWERED_REASON, 1, false, [Proposal::UNANSWERED => true])]);
+
+        $this->runner($starter)->run($run->runId);
+
+        self::assertSame([], $starter->started);
+        self::assertSame('failed', $this->progress($run->runId)->status);
     }
 
     public function testTheRequestOnlyReservesAndQueuesNothingIsReadOrStarted(): void

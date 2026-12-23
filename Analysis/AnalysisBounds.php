@@ -54,6 +54,13 @@ final class AnalysisBounds
     public const MATCHING_TITLES_PER_CALL = 50;
     public const MATCHING_TITLE_CHARACTERS = 120;
 
+    /** Matching requests of one analysis, each asked twice at most, and matching requests in a row without one right answer before the analysis stops. */
+    public const MATCHING_REQUESTS_PER_ANALYSIS = 80;
+    public const MATCHING_REQUESTS_WITHOUT_ANSWER = 2;
+
+    /** Times a request whose answer was cut at the output limit is halved. */
+    public const MATCHING_HALVINGS = 2;
+
     /** New values collected in one column of a known file before the rest is left out. */
     public const NEW_VALUES_PER_COLUMN = 2000;
 

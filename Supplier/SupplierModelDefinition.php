@@ -32,6 +32,7 @@ final readonly class SupplierModelDefinition
      * @param array<string, mixed>                                                                                                                                                                                                                                                                                                                                                $profile            CsvImporter profile, version 2
      * @param array{families: array<string, string>, attributeValues: array<string, array<string, string>>, units: array<string, string>, references: array<string, string>, features: array<string, array{keep: bool, featureId: ?int, names: array<string, string>, separator: ?string, values: array<string, array<string, string>>, templateIds: list<int>, origin: string}>} $dictionaries
      * @param list<string>                                                                                                                                                                                                                                                                                                                                                        $categoryExclusions names of shop categories that are never proposed
+     * @param list<array{kind: string, column: ?string, value: string, attribute: ?string}>                                                                                                                                                                                                                                                                                       $unmatched          values of the files an analysis left without asking the AI to the end: in no dictionary, the files that hold them are not imported
      */
     public function __construct(
         public string $name,
@@ -49,6 +50,7 @@ final readonly class SupplierModelDefinition
         public ?string $defaultCategory = null,
         public array $categoryExclusions = [],
         public WritingSettings $writing = new WritingSettings(),
+        public array $unmatched = [],
     ) {
         if ('' === trim($name) || mb_strlen($name) > 100) {
             throw new InvalidSupplierModel('The name of a supplier model holds 1 to 100 characters');
@@ -142,6 +144,12 @@ final readonly class SupplierModelDefinition
             throw new InvalidSupplierModel('The category exclusions are a list of category names');
         }
 
+        $unmatched = $data['unmatched'] ?? [];
+
+        if (!\is_array($unmatched) || !array_is_list($unmatched) || array_filter($unmatched, static fn (mixed $entry): bool => !\is_array($entry) || !\is_string($entry['kind'] ?? null) || !\is_string($entry['value'] ?? null)) !== []) {
+            throw new InvalidSupplierModel('The values left without a match are a list of kinds and texts');
+        }
+
         return new self(
             (string) ($data['name'] ?? ''),
             (int) ($data['version'] ?? 1),
@@ -158,6 +166,7 @@ final readonly class SupplierModelDefinition
             $defaultCategory,
             $exclusions,
             WritingSettings::fromArray($writing),
+            $unmatched,
         );
     }
 
@@ -180,7 +189,7 @@ final readonly class SupplierModelDefinition
             'dictionaries' => $this->dictionaries,
             'instruction' => $this->instruction,
             'profile' => $this->profile,
-        ];
+        ] + ([] === $this->unmatched ? [] : ['unmatched' => $this->unmatched]);
     }
 
     /**
@@ -195,7 +204,115 @@ final readonly class SupplierModelDefinition
 
     public function withProfileId(?int $profileId): self
     {
-        return new self($this->name, $this->version, $this->headers, $this->files, $this->joinKey, $this->decimalSeparator, $this->profile, $this->dictionaries, $this->instruction, $this->id, $profileId, $this->certaintyThreshold, $this->defaultCategory, $this->categoryExclusions, $this->writing);
+        return new self($this->name, $this->version, $this->headers, $this->files, $this->joinKey, $this->decimalSeparator, $this->profile, $this->dictionaries, $this->instruction, $this->id, $profileId, $this->certaintyThreshold, $this->defaultCategory, $this->categoryExclusions, $this->writing, $this->unmatched);
+    }
+
+    /**
+     * Adds values left without a match and forgets the ones a dictionary holds now.
+     *
+     * @param list<array{kind: string, column: ?string, value: string, attribute: ?string}> $added
+     */
+    public function withUnmatched(array $added = []): self
+    {
+        $known = $this->knownValues();
+        $kept = [];
+
+        foreach ([...$this->unmatched, ...$added] as $entry) {
+            $value = mb_strtolower(trim($entry['value']));
+
+            if (!isset($known[$entry['kind']."\x1F".($entry['attribute'] ?? '')][$value])) {
+                $kept[$entry['kind']."\x1F".($entry['column'] ?? '')."\x1F".$value] = $entry;
+            }
+        }
+
+        return $this->withChanges(['unmatched' => array_values($kept)]);
+    }
+
+    /**
+     * @param \Closure(array{kind: string, column: ?string, value: string, attribute: ?string}): bool $keeps
+     */
+    public function keepingUnmatched(\Closure $keeps): self
+    {
+        return $this->withChanges(['unmatched' => array_values(array_filter($this->unmatched, $keeps))]);
+    }
+
+    /**
+     * Whether a value still waits for an answer: no dictionary holds it, and its column is still read the way it was when
+     * the value was left, as the category, as this attribute, or, for a product, with no category column at all. A column
+     * the merchant has turned into something else leaves nothing to say about its values: a rule written for them would
+     * put a category or a value in another field. The answer changes again if the column does.
+     *
+     * @param list<string> $openColumns columns whose question is still open: not in the model yet, so not corrected
+     */
+    public function awaits(string $kind, ?string $column, string $value, ?string $attribute = null, array $openColumns = []): bool
+    {
+        if ($this->knows($kind, $value, $attribute)) {
+            return false;
+        }
+
+        if (\in_array($column, $openColumns, true)) {
+            return true;
+        }
+
+        $target = null === $column ? null : ($this->profile['columns'][$column] ?? null);
+
+        return match ($kind) {
+            'family' => null === $column || 'category' === ($target['field'] ?? null),
+            'attribute_value' => null === $column || ('attribute' === ($target['field'] ?? null)
+                && mb_strtolower(trim((string) ($target['name'] ?? $column))) === mb_strtolower(trim((string) $attribute))),
+            'reference' => !\in_array('category', array_column($this->profile['columns'], 'field'), true),
+            default => true,
+        };
+    }
+
+    /**
+     * Whether the column of a family or of the value of an attribute is read as something else: a rule written there for
+     * this value would put a category, or the value of an attribute, in another field. A column that is not read at all is not.
+     */
+    public function readsAsAnotherField(string $kind, ?string $column, ?string $attribute = null): bool
+    {
+        $target = null === $column ? null : ($this->profile['columns'][$column] ?? null);
+
+        return null !== $target && match ($kind) {
+            'family' => 'category' !== $target['field'],
+            'attribute_value' => 'attribute' !== $target['field']
+                || mb_strtolower(trim((string) ($target['name'] ?? $column))) !== mb_strtolower(trim((string) $attribute)),
+            default => false,
+        };
+    }
+
+    /**
+     * The values left without a match that still wait. The others stay in the model: their column may be read again.
+     *
+     * @param list<string> $openColumns see awaits()
+     *
+     * @return list<array{kind: string, column: ?string, value: string, attribute: ?string}>
+     */
+    public function awaitedUnmatched(array $openColumns = []): array
+    {
+        return array_values(array_filter($this->unmatched, fn (array $entry): bool => $this->awaits($entry['kind'], $entry['column'] ?? null, $entry['value'], $entry['attribute'] ?? null, $openColumns)));
+    }
+
+    /**
+     * True when the dictionary of this kind of value holds it.
+     */
+    public function knows(string $kind, string $value, ?string $attribute = null): bool
+    {
+        return isset($this->knownValues()[$kind."\x1F".($attribute ?? '')][mb_strtolower(trim($value))]);
+    }
+
+    /**
+     * @return array<string, array<string, true>> the values of the dictionaries, by kind of value and attribute
+     */
+    private function knownValues(): array
+    {
+        $maps = ["family\x1F" => $this->dictionaries['families'], "reference\x1F" => $this->dictionaries['references']];
+
+        foreach ($this->dictionaries['attributeValues'] as $attribute => $values) {
+            $maps["attribute_value\x1F".$attribute] = $values;
+        }
+
+        return array_map(static fn (array $map): array => array_fill_keys(array_map(static fn (int|string $value): string => mb_strtolower(trim((string) $value)), array_keys($map)), true), $maps);
     }
 
     /**

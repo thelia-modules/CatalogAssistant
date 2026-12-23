@@ -18,6 +18,9 @@ use CatalogAssistant\Absence\AbsentProducts;
 use CatalogAssistant\Absence\FileListRepository;
 use CatalogAssistant\Absence\FileReferenceCollector;
 use CatalogAssistant\Absence\SupplierImports;
+use CatalogAssistant\Analysis\Question;
+use CatalogAssistant\Analysis\SeriesRepository;
+use CatalogAssistant\Analysis\UnmatchedValues;
 use CatalogAssistant\Import\ImportLauncher;
 use CatalogAssistant\Merge\BuiltDeposit;
 use CatalogAssistant\Merge\CollisionStore;
@@ -28,6 +31,7 @@ use CatalogAssistant\Supplier\SupplierModelRepository;
 use CsvImporter\Job\ImportJobRepository;
 use CsvImporter\Job\JobStatus;
 use CsvImporter\Model\CsvImporterJob;
+use CsvImporter\Reader\UnreadableFileException;
 
 /**
  * Simulates and imports a deposit through CsvImporter. The import reads the same files as the simulation: the work
@@ -59,7 +63,9 @@ final readonly class DepositImport
         private FileListRepository $lists,
         private AbsentProducts $absent,
         private SupplierImports $supplierImports,
+        private UnmatchedValues $unmatched,
         private ?CollisionStore $collisions = null,
+        private SeriesRepository $series = new SeriesRepository(),
     ) {
     }
 
@@ -77,7 +83,8 @@ final readonly class DepositImport
      */
     public function assertCanImport(Deposit $deposit): void
     {
-        $this->modelOf($deposit);
+        // Asked by the web request, under the lock of the deposit: no file is read here, import() reads them
+        $this->assertNoQuestionWaits($this->modelOf($deposit));
         $simulation = $this->simulationOf($deposit);
         $this->assertNotImported($deposit);
         $this->assertNoImportSince($deposit, $simulation, $deposit->importJobId);
@@ -145,6 +152,8 @@ final readonly class DepositImport
     public function import(Deposit $deposit, ?int $adminId, \Closure $beat, ?int $previousImportJobId = null, bool $withdrawAbsent = false, ?int $announcedAbsent = null): array
     {
         $model = $this->modelOf($deposit);
+        $this->assertNoQuestionWaits($model);
+        $this->assertEveryValueMatched($deposit, $model);
         $this->assertUnchangedSinceSimulation($deposit, $model, $beat, $previousImportJobId, $withdrawAbsent);
 
         // A worker stopped while the job is handed over leaves a deposit that knows it: it is never imported twice
@@ -163,6 +172,39 @@ final readonly class DepositImport
         }
 
         return $this->models->find($deposit->supplierModelId) ?? throw new InvalidSupplierModel('The supplier model of the deposit does not exist anymore');
+    }
+
+    /**
+     * A value the AI gave no usable answer for, or was never asked about to the end, is in no dictionary yet: imported now,
+     * the text of the file would be taken for a category or a value of the shop.
+     *
+     * @throws DepositRefused
+     */
+    private function assertNoQuestionWaits(SupplierModelDefinition $model): void
+    {
+        $waiting = null === $model->id ? [] : array_filter($this->series->openQuestionsOfModel($model->id), static fn (Question $question): bool => $question->proposal->mustBeAnswered());
+
+        if ([] !== $waiting) {
+            throw new DepositRefused('%count% value(s) the AI gave no usable answer for wait for yours: answer the questions of this supplier before importing', ['%count%' => (string) \count($waiting)]);
+        }
+    }
+
+    /**
+     * The values left without a match have no question: the files of the deposit say whether they hold one.
+     *
+     * @throws DepositRefused
+     */
+    private function assertEveryValueMatched(Deposit $deposit, SupplierModelDefinition $model): void
+    {
+        try {
+            $unmatched = $this->unmatched->countIn($model, $deposit->inputs());
+        } catch (UnreadableFileException) {
+            throw new DepositRefused('The files of the deposit are no longer available: deposit them again');
+        }
+
+        if ($unmatched > 0) {
+            throw new DepositRefused('%count% value(s) of these files were not matched yet: analyse the files again, or answer for them yourself on this page, before importing', ['%count%' => (string) $unmatched]);
+        }
     }
 
     /**

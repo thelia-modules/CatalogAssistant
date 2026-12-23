@@ -44,18 +44,14 @@
         {% elseif question.form == 'category' %}
             <div class="col-12 col-md">
                 <label class="form-label small mb-0" for="catalog-assistant-series-category-{{ question.id }}">{{ 'Category (path like "Helmets > Jet")'|trans({}, domain) }}</label>
-                <input class="form-control form-control-sm" type="text" list="catalog-assistant-series-choices-{{ question.id }}" id="catalog-assistant-series-category-{{ question.id }}" name="answer[category]" value="{{ question.prefill.category|default('') }}" data-testid="catalog-assistant-series-category">
-                <datalist id="catalog-assistant-series-choices-{{ question.id }}">
-                    {% for choice in question.choices %}<option value="{{ choice }}"></option>{% endfor %}
-                </datalist>
+                <input class="form-control form-control-sm" type="text" list="catalog-assistant-series-categories" id="catalog-assistant-series-category-{{ question.id }}" name="answer[category]" value="{{ question.prefill.category|default('') }}" aria-describedby="catalog-assistant-series-category-help-{{ question.id }}" data-testid="catalog-assistant-series-category">
+                <div class="small text-body-secondary" id="catalog-assistant-series-category-help-{{ question.id }}" data-testid="catalog-assistant-series-category-help">{{ 'A path the shop does not hold creates a new category.'|trans({}, domain) }}</div>
             </div>
         {% elseif question.form == 'value' %}
             <div class="col-12 col-md">
                 <label class="form-label small mb-0" for="catalog-assistant-series-value-{{ question.id }}">{{ 'Value in the shop'|trans({}, domain) }}</label>
-                <input class="form-control form-control-sm" type="text" list="catalog-assistant-series-choices-{{ question.id }}" id="catalog-assistant-series-value-{{ question.id }}" name="answer[value]" value="{{ question.prefill.value|default('') }}" data-testid="catalog-assistant-series-value">
-                <datalist id="catalog-assistant-series-choices-{{ question.id }}">
-                    {% for choice in question.choices %}<option value="{{ choice }}"></option>{% endfor %}
-                </datalist>
+                <input class="form-control form-control-sm" type="text" list="{{ question.value_list }}" id="catalog-assistant-series-value-{{ question.id }}" name="answer[value]" value="{{ question.prefill.value|default('') }}" aria-describedby="catalog-assistant-series-value-help-{{ question.id }}" data-testid="catalog-assistant-series-value">
+                <div class="small text-body-secondary" id="catalog-assistant-series-value-help-{{ question.id }}" data-testid="catalog-assistant-series-value-help">{{ 'A value the shop does not hold is created at import.'|trans({}, domain) }}</div>
             </div>
         {% endif %}
         <div class="col-auto">
@@ -76,11 +72,13 @@
                     <span class="badge text-bg-light border" data-testid="catalog-assistant-series-number">{{ 'Question %number%/%total%'|trans({'%number%': question.number, '%total%': question.total}, domain) }}</span>
                     {% if revising %}<span class="badge text-bg-info" data-testid="catalog-assistant-series-revising-badge">{{ 'Changing the answer'|trans({}, domain) }}</span>{% endif %}
                     {% if question.creates %}<span class="badge text-bg-warning" data-testid="catalog-assistant-series-creates">{{ 'Creates something in the shop'|trans({}, domain) }}</span>{% endif %}
-                    <span class="d-inline-flex align-items-center gap-2 text-body-secondary" data-testid="catalog-assistant-series-certainty">
-                        {{ 'Certainty %percent% %'|trans({'%percent%': question.certainty_percent}, domain) }}
-                        <span class="progress ca-certainty" role="progressbar" aria-label="{{ 'Certainty %percent% %'|trans({'%percent%': question.certainty_percent}, domain) }}" aria-valuenow="{{ question.certainty_percent }}" aria-valuemin="0" aria-valuemax="100"><span class="progress-bar" style="width: {{ question.certainty_percent }}%"></span></span>
-                    </span>
-                    <span class="text-body-secondary" data-testid="catalog-assistant-series-rows">{{ 'touches %count% line(s)'|trans({'%count%': question.rows}, domain) }}</span>
+                    {% if not question.unanswered %}
+                        <span class="d-inline-flex align-items-center gap-2 text-body-secondary" data-testid="catalog-assistant-series-certainty">
+                            {{ 'Certainty %percent% %'|trans({'%percent%': question.certainty_percent}, domain) }}
+                            <span class="progress ca-certainty" role="progressbar" aria-label="{{ 'Certainty %percent% %'|trans({'%percent%': question.certainty_percent}, domain) }}" aria-valuenow="{{ question.certainty_percent }}" aria-valuemin="0" aria-valuemax="100"><span class="progress-bar" style="width: {{ question.certainty_percent }}%"></span></span>
+                        </span>
+                    {% endif %}
+                    {% if question.rows > 0 %}<span class="text-body-secondary" data-testid="catalog-assistant-series-rows">{{ 'touches %count% line(s)'|trans({'%count%': question.rows}, domain) }}</span>{% endif %}
                 </div>
                 <p class="fw-semibold mb-2 text-break" data-testid="catalog-assistant-series-label">{{ question.label|trans(question.parameters, domain) }}</p>
                 {% if question.reason %}
@@ -108,7 +106,7 @@
                             </button>
                         {% endfor %}
                         {% if question.allows_other %}
-                            <details class="ca-other" data-testid="catalog-assistant-series-other" data-action="toggle->catalog-assistant-series-thread#opened">
+                            <details class="ca-other" data-testid="catalog-assistant-series-other" data-action="toggle->catalog-assistant-series-thread#opened"{{ question.unanswered ? ' open' : '' }}>
                                 <summary class="btn btn-sm btn-outline-secondary ca-choice" data-testid="catalog-assistant-series-other-open">{{ 'Other…'|trans({}, domain) }}</summary>
                                 {{ ui.free_form(question, series, fields, action) }}
                             </details>
@@ -179,6 +177,15 @@
 
     {{ include('CatalogAssistant/series/_creations.html.twig') }}
 
+    <datalist id="catalog-assistant-series-categories">
+        {% for category in suggestions.categories %}<option value="{{ category }}"></option>{% endfor %}
+    </datalist>
+    {% for list, values in suggestions.values %}
+        <datalist id="{{ list }}">
+            {% for value in values %}<option value="{{ value }}"></option>{% endfor %}
+        </datalist>
+    {% endfor %}
+
     <div class="row g-4 align-items-start" data-controller="catalog-assistant-series-thread">
         <div class="col-12 col-xl-8">
             <section class="card" aria-label="{{ 'Conversation with the assistant'|trans({}, domain) }}" data-testid="catalog-assistant-series-thread">
@@ -235,6 +242,9 @@
                                 </div>
                             </div>
                         {% endfor %}
+                        {% if upcoming_hidden > 0 %}
+                            <p class="small text-body-secondary mb-0" data-testid="catalog-assistant-series-more">{{ '%count% more question(s) follow.'|trans({'%count%': upcoming_hidden}, domain) }}</p>
+                        {% endif %}
                     {% elseif progress.total > 0 %}
                         <p class="text-muted mb-0" data-testid="catalog-assistant-series-no-question">{{ 'No question is left open.'|trans({}, domain) }}</p>
                     {% endif %}

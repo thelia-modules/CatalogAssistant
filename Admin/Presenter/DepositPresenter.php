@@ -14,8 +14,10 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Admin\Presenter;
 
+use CatalogAssistant\Analysis\Question;
 use CatalogAssistant\Analysis\Run\AnalysisLauncher;
 use CatalogAssistant\Analysis\Run\AnalysisProgress;
+use CatalogAssistant\Analysis\SeriesRepository;
 use CatalogAssistant\Deposit\Deposit;
 use CatalogAssistant\Deposit\Run\DepositImportRunner;
 use CatalogAssistant\Deposit\Run\ImportRunProgress;
@@ -27,6 +29,7 @@ use CatalogAssistant\Model\AnalysisRunQuery;
 use CatalogAssistant\Profile\WeightUnit;
 use CatalogAssistant\Recognition\DepositFile;
 use CatalogAssistant\Recognition\SupplierRecognizer;
+use CatalogAssistant\Supplier\SupplierModelDefinition;
 use CatalogAssistant\Supplier\SupplierModelRepository;
 use CsvImporter\Admin\ReportPresenter;
 use CsvImporter\Job\ImportJobRepository;
@@ -65,6 +68,7 @@ final readonly class DepositPresenter
         private DepositFeedback $feedback,
         private CreationsPresenter $creations,
         private SimulationCreations $simulationCreations,
+        private SeriesRepository $series = new SeriesRepository(),
     ) {
     }
 
@@ -88,6 +92,9 @@ final readonly class DepositPresenter
             'model' => $model,
             'recognition' => $this->recognition($deposit),
             'analysis' => $analysis,
+            'asked_again' => $this->askedAgain($deposit, $analysis['series_id'] ?? null),
+            'waiting_series' => null === $model?->id ? null : $this->series->openIdOfModel($model->id),
+            'waiting_values' => $this->waitingValues($model, $analysis),
             'preparation' => $preparation,
             'unmatched_files' => \array_slice($unmatched, 0, self::MAX_UNMATCHED_SHOWN),
             'unmatched_count' => \count($unmatched),
@@ -104,6 +111,28 @@ final readonly class DepositPresenter
             'max_refresh_round' => self::MAX_REFRESH_ROUNDS,
             'console_command' => self::CONSOLE_COMMAND,
         ];
+    }
+
+    /**
+     * The values left without a match that still wait: those of the supplier, or of the series of a supplier the module
+     * does not know yet.
+     *
+     * @param array<string, mixed>|null $analysis
+     */
+    private function waitingValues(?SupplierModelDefinition $model, ?array $analysis): int
+    {
+        if (null !== $model) {
+            return \count($model->awaitedUnmatched());
+        }
+
+        $series = isset($analysis['series_id']) ? $this->series->find((int) $analysis['series_id']) : null;
+
+        // A model that holds none leaves the word to the analysis
+        if (null === $series?->proposedModel || [] === ($series->proposedModel['unmatched'] ?? [])) {
+            return $analysis['unmatched_values'] ?? 0;
+        }
+
+        return \count(SupplierModelDefinition::fromArray($series->proposedModel)->awaitedUnmatched($series->openColumns()));
     }
 
     /**
@@ -222,7 +251,25 @@ final readonly class DepositPresenter
             'cost' => $outcome['cost'] ?? null,
             'requests' => $outcome['requests'] ?? null,
             'applied_without_question' => $outcome['appliedWithoutQuestion'] ?? null,
+            'unmatched_values' => $outcome['unmatchedValues'] ?? 0,
+            // The values the analysis stopped before matching are counted apart: these are beyond its bounds
+            'beyond_bounds' => max(0, ($outcome['deferredValues'] ?? 0) + ($outcome['deferredReferences'] ?? 0) - ($outcome['unmatchedValues'] ?? 0)),
         ];
+    }
+
+    /**
+     * The values the AI gave no usable answer for, which a new analysis of this deposit asks it about again: those of the
+     * supplier, or of the series of a supplier the module does not know yet.
+     */
+    private function askedAgain(Deposit $deposit, ?int $seriesId): int
+    {
+        $questions = match (true) {
+            null !== $deposit->supplierModelId => $this->series->openQuestionsOfModel($deposit->supplierModelId),
+            null !== $seriesId => $this->series->find($seriesId)?->openQuestions() ?? [],
+            default => [],
+        };
+
+        return \count(array_filter($questions, static fn (Question $question): bool => $question->proposal->isUnanswered()));
     }
 
     /**

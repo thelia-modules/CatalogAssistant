@@ -601,7 +601,7 @@ final readonly class FeatureReferenceProposer
             );
         }
 
-        $result = $this->caller->call(new StructuredCall(self::USAGE, $system, $instruction, $contents, $schema, $maxOutputTokens, $run->correlationId), $validate);
+        $result = $this->caller->call(new StructuredCall(self::USAGE, $system, $instruction, $contents, $schema, $maxOutputTokens, $run->correlationId, $validate instanceof TranslationValidator), $validate);
         $run->charge($result->cost, $result->attempts);
 
         return $result->data;
