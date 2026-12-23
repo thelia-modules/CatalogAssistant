@@ -12,3 +12,6 @@ permissions:
 jobs:
   ci:
     uses: thelia-modules/ReusableWorkflow/.github/workflows/module_ci.yml@main
+    with:
+      # CsvImporter reads workbooks with openspout, only installable without a security advisory on PHP 8.4
+      php-version: '8.4'
