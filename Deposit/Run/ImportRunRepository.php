@@ -96,6 +96,23 @@ final readonly class ImportRunRepository
     }
 
     /**
+     * The jobs of the imports of the deposit that failed and were started again: each preparation names the one before it.
+     *
+     * @return list<int>
+     */
+    public function failedImportJobIds(int $depositId): array
+    {
+        $jobIds = ImportRunQuery::create()
+            ->filterByDepositId($depositId)
+            ->filterByPreviousImportJobId(null, Criteria::ISNOTNULL)
+            ->select(['PreviousImportJobId'])
+            ->find()
+            ->getData();
+
+        return array_values(array_unique(array_map(intval(...), $jobIds)));
+    }
+
+    /**
      * Takes a preparation that waits, once: a second delivery of its message finds it taken. A preparation whose worker
      * was lost is never taken again by a message: its job may have been started, only the merchant asks again.
      */

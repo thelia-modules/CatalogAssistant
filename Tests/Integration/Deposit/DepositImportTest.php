@@ -397,6 +397,11 @@ final class DepositImportTest extends DepositTestCase
 
         self::assertNotSame($first['job']->getId(), $second['job']->getId());
         self::assertSame($second['job']->getId(), $this->fresh($deposit)->importJobId);
+
+        $this->finish($second['job'], JobStatus::Failed);
+        $third = $this->import($deposit->id, 3);
+
+        self::assertSame($third['job']->getId(), $this->fresh($deposit)->importJobId, 'neither failed import makes the simulation out of date');
     }
 
     public function testAnImportThatIsBeingClaimedIsRefusedUntilItsClaimIsOld(): void

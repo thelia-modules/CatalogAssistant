@@ -21,6 +21,7 @@ use CatalogAssistant\Absence\SupplierImports;
 use CatalogAssistant\Analysis\Question;
 use CatalogAssistant\Analysis\SeriesRepository;
 use CatalogAssistant\Analysis\UnmatchedValues;
+use CatalogAssistant\Deposit\Run\ImportRunRepository;
 use CatalogAssistant\Import\ImportLauncher;
 use CatalogAssistant\Merge\BuiltDeposit;
 use CatalogAssistant\Merge\CollisionStore;
@@ -66,6 +67,7 @@ final readonly class DepositImport
         private UnmatchedValues $unmatched,
         private ?CollisionStore $collisions = null,
         private SeriesRepository $series = new SeriesRepository(),
+        private ImportRunRepository $runs = new ImportRunRepository(),
     ) {
     }
 
@@ -107,13 +109,19 @@ final readonly class DepositImport
     }
 
     /**
-     * The failed import of this deposit read the files of its simulation: it does not make them out of date.
+     * The failed imports of this deposit read the files of its simulation: they do not make them out of date.
      *
      * @throws DepositRefused
      */
     private function assertNoImportSince(Deposit $deposit, CsvImporterJob $simulation, ?int $ownFailedJobId): void
     {
-        if ($this->supplierImports->askedAfter($simulation, (int) $deposit->supplierModelId, $ownFailedJobId)) {
+        $ownFailedJobIds = $this->runs->failedImportJobIds($deposit->id);
+
+        if (null !== $ownFailedJobId) {
+            $ownFailedJobIds[] = $ownFailedJobId;
+        }
+
+        if ($this->supplierImports->askedAfter($simulation, (int) $deposit->supplierModelId, $ownFailedJobIds)) {
             throw new DepositRefused('Another import of this supplier was made since the simulation: simulate again');
         }
     }

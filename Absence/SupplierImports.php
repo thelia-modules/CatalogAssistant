@@ -32,12 +32,12 @@ final readonly class SupplierImports
     }
 
     /**
-     * @param int|null $exceptJobId an import that does not count
+     * @param list<int> $exceptJobIds imports that do not count
      *
      * @return bool true when a real import of the supplier was asked after this job, run or not, and when no profile
      *              tells which imports are its own
      */
-    public function askedAfter(CsvImporterJob $job, int $supplierModelId, ?int $exceptJobId = null): bool
+    public function askedAfter(CsvImporterJob $job, int $supplierModelId, array $exceptJobIds = []): bool
     {
         SupplierModelTableMap::clearInstancePool();
         // The profile of the job, and the one the model has now: a deleted profile is made again under another number
@@ -53,8 +53,8 @@ final readonly class SupplierImports
             ->filterByStatus(JobStatus::Draft->value, Criteria::NOT_EQUAL)
             ->filterById($job->getId(), Criteria::GREATER_THAN);
 
-        if (null !== $exceptJobId) {
-            $later->filterById($exceptJobId, Criteria::NOT_EQUAL);
+        if ([] !== $exceptJobIds) {
+            $later->filterById($exceptJobIds, Criteria::NOT_IN);
         }
 
         return $later->count() > 0;

@@ -246,7 +246,7 @@ Un produit du fournisseur est « absent » quand ni sa référence ni celle d'au
 
 Une ligne lisible sans référence ne nomme aucun produit : la case reste proposée et la page dit à côté combien de lignes n'en ont pas, parmi les fichiers que le modèle décrit.
 
-L'import est refusé, avec le message « simulez à nouveau », quand un import réel du même fournisseur a été demandé depuis la simulation (l'import échoué de ce dépôt, que l'on relance, ne compte pas), ou, case cochée, quand les produits absents sont plus nombreux que le nombre affiché (le formulaire l'envoie ; absent ou illisible, l'import est refusé aussi).
+L'import est refusé, avec le message « simulez à nouveau », quand un import réel du même fournisseur a été demandé depuis la simulation (les imports échoués de ce dépôt, que l'on relance, ne comptent pas), ou, case cochée, quand les produits absents sont plus nombreux que le nombre affiché (le formulaire l'envoie ; absent ou illisible, l'import est refusé aussi).
 
 Le nombre affiché est un maximum jusqu'au bout. Au début de la suite de l'import, si les produits absents en ligne sont plus nombreux, aucun n'est mis hors ligne et la page du dépôt le dit : déposer de nouveau les fichiers, simuler, puis importer en cochant la case. Une reprise après une coupure déduit ce qui est déjà fait, et la page affiche le total.
 
