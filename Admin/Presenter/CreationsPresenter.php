@@ -17,8 +17,8 @@ namespace CatalogAssistant\Admin\Presenter;
 use CatalogAssistant\Analysis\Run\AnalysisLauncher;
 
 /**
- * What the analyses of a series created without a question, for the merchant to read before the import. Reading it
- * calls no AI and writes nothing.
+ * What the analyses of a series created without a question, for the merchant to read before the import. Every creation is
+ * now asked: only the runs kept from an earlier version hold such a list. Reading it calls no AI and writes nothing.
  */
 final readonly class CreationsPresenter
 {

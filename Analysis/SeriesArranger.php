@@ -15,11 +15,15 @@ declare(strict_types=1);
 namespace CatalogAssistant\Analysis;
 
 /**
- * Chooses the questions of a series: the proposals that create something in the shop come first (they never pass
- * without a question while there is room), then the ones that concern the most lines. At most
- * AnalysisBounds::MAXIMUM_QUESTIONS are asked, the others are applied with their best answer. A proposal that must be
- * answered by the merchant (see Proposal::mustBeAnswered) is always asked, whatever the limit. A value the AI gave no
- * usable answer for takes none of the places: it would push the doubtful proposals out of the questions.
+ * Chooses the questions of a series and the order they are listed in: the columns, the rules, the grouping and the lines to
+ * leave out, a purchase price first; then the values the AI gave no usable answer for, the categories and values that
+ * create something in the shop, the ones the AI is not sure of, and the others. Inside each, the doubtful ones first, then
+ * the ones that concern the most lines. A series is read in this order too, whenever its questions were added.
+ *
+ * A category or a value that creates something, or that the AI is not sure of, is always asked, whatever their number (see
+ * Proposal::isAlwaysAsked), and so is a proposal the merchant must answer (see Proposal::mustBeAnswered). The other
+ * proposals share AnalysisBounds::MAXIMUM_QUESTIONS places: the columns and the rules take them first, then the categories
+ * and values of the shop the AI is sure of. Those left without a place are applied with their answer.
  */
 final readonly class SeriesArranger
 {
@@ -28,32 +32,49 @@ final readonly class SeriesArranger
      *
      * @return array{questions: list<Proposal>, overflow: list<Proposal>}
      */
-    public function arrange(array $proposals, int $limit = AnalysisBounds::MAXIMUM_QUESTIONS): array
+    public function arrange(array $proposals, float $certaintyThreshold, int $limit = AnalysisBounds::MAXIMUM_QUESTIONS): array
     {
-        $indexed = [];
-
-        foreach (array_values($proposals) as $position => $proposal) {
-            $indexed[] = [$position, $proposal];
-        }
-
-        usort($indexed, static fn (array $left, array $right): int => $right[1]->createsSomething() <=> $left[1]->createsSomething() ?: $right[1]->rows <=> $left[1]->rows ?: $left[1]->certainty <=> $right[1]->certainty ?: $left[0] <=> $right[0]);
-
-        $ranked = array_map(static fn (array $entry): Proposal => $entry[1], $indexed);
-        $questions = [];
-        $overflow = [];
+        $ranked = array_values($proposals);
+        usort($ranked, fn (Proposal $left, Proposal $right): int => $this->compare($left, $right, $certaintyThreshold));
+        $asked = [];
         $places = $limit;
 
-        foreach ($ranked as $proposal) {
-            if (!$proposal->isUnanswered() && $places > 0) {
+        foreach ($ranked as $rank => $proposal) {
+            if ($proposal->isAlwaysAsked($certaintyThreshold)) {
+                $asked[$rank] = true;
+            } elseif ($places > 0) {
+                $asked[$rank] = true;
                 --$places;
-                $questions[] = $proposal;
             } elseif ($proposal->mustBeAnswered()) {
-                $questions[] = $proposal;
-            } else {
-                $overflow[] = $proposal;
+                $asked[$rank] = true;
             }
         }
 
-        return ['questions' => $questions, 'overflow' => $overflow];
+        return [
+            'questions' => array_values(array_intersect_key($ranked, $asked)),
+            'overflow' => array_values(array_diff_key($ranked, $asked)),
+        ];
+    }
+
+    /**
+     * Which of two questions is listed first; 0 leaves them in the order they were added in.
+     */
+    public function compare(Proposal $left, Proposal $right, float $certaintyThreshold): int
+    {
+        return $this->group($left, $certaintyThreshold) <=> $this->group($right, $certaintyThreshold)
+            ?: $right->isDoubtful($certaintyThreshold) <=> $left->isDoubtful($certaintyThreshold)
+            ?: $right->rows <=> $left->rows
+            ?: $left->certainty <=> $right->certainty;
+    }
+
+    private function group(Proposal $proposal, float $certaintyThreshold): int
+    {
+        return match (true) {
+            !$proposal->kind->choosesInTheShop() => $proposal->isPurchasePrice() ? 0 : 1,
+            $proposal->isUnanswered() => 2,
+            $proposal->createsSomething() => 3,
+            $proposal->isDoubtful($certaintyThreshold) => 4,
+            default => 5,
+        };
     }
 }

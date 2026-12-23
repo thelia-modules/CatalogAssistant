@@ -94,7 +94,8 @@ final class SeriesScreensTest extends DepositScreenTestCase
         self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-accept-all"]'));
         self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-finish"]'));
         self::assertCount(0, $page->filter('[data-testid="catalog-assistant-series-no-question"]'));
-        self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-question"][data-state="current"] [data-testid="catalog-assistant-series-choice"][data-proposed="1"]'));
+        self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-question"][data-state="current"][data-kind="column"] [data-testid="catalog-assistant-series-choice"]')->first(), 'the purchase price is asked first');
+        self::assertCount(0, $page->filter('[data-state="current"] [data-testid="catalog-assistant-series-choice"][data-proposed="1"]'), 'with no proposed answer to take');
         self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-question"][data-kind="grouping"]'));
 
         $this->loginAs($this->moduleAdmin([AccessManager::VIEW]));
@@ -144,7 +145,7 @@ final class SeriesScreensTest extends DepositScreenTestCase
         self::assertCount(0, $page->filter('[data-testid="catalog-assistant-series-answered"]'), 'nothing is answered yet');
         self::assertSame('Question 1/'.$total, trim($page->filter('[data-state="current"] [data-testid="catalog-assistant-series-number"]')->text()));
         self::assertGreaterThanOrEqual(1, $page->filter('[data-state="current"] [data-testid="catalog-assistant-series-choice"]')->count());
-        self::assertCount(1, $page->filter('[data-state="current"] [data-testid="catalog-assistant-series-proposed"]'), 'one answer is marked as the proposed one');
+        self::assertCount(0, $page->filter('[data-state="current"] [data-testid="catalog-assistant-series-proposed"]'), 'the purchase price, asked first, proposes nothing to take');
         self::assertCount(0, $page->filter('[data-state="next"] button'), 'the next questions are only read');
         self::assertCount(1, $page->filter('[data-state="current"] [data-testid="catalog-assistant-series-certainty"] [role="progressbar"]'));
         self::assertSame('0', $page->filter('[data-testid="catalog-assistant-series-progress"] [role="progressbar"]')->first()->attr('aria-valuenow'));
@@ -152,12 +153,26 @@ final class SeriesScreensTest extends DepositScreenTestCase
         self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-free"]'), 'the page says no answer calls the AI');
         self::assertCount(1, $page->filter('#series-current-question[tabindex="-1"]'), 'the focus can be moved to the question');
         self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-thread"] [aria-live="polite"]'));
+
+        $this->answerThePurchasePrice($series);
+        $page = $this->get('/admin/catalog-assistant/series/'.$series);
+        self::assertCount(1, $page->filter('[data-state="current"] [data-testid="catalog-assistant-series-proposed"]'), 'one answer is marked as the proposed one');
     }
 
     public function testAButtonAnswersWithTheProposalOfTheQuestionAndTheThreadMovesOn(): void
     {
         $series = $this->analysedSeries()['series'];
         $uri = '/admin/catalog-assistant/series/'.$series;
+        // The purchase price is asked first and proposes nothing to take with a button; a grouping is taken with "yes"
+        $this->answerThePurchasePrice($series);
+
+        foreach ((new SeriesRepository())->find($series)->openQuestions() as $question) {
+            if (ProposalKind::Column !== $question->proposal->kind) {
+                $this->post($uri.'/answer', ['_token' => $this->token(), 'question' => (string) $question->id, 'choice' => 'yes']);
+            }
+        }
+
+        $done = AnalysisQuestionQuery::create()->filterBySeriesId($series)->filterByStatus('answered')->count();
         $total = AnalysisQuestionQuery::create()->filterBySeriesId($series)->count();
         $page = $this->get($uri);
         $first = (string) $page->filter('[data-state="current"]')->attr('data-question');
@@ -175,11 +190,11 @@ final class SeriesScreensTest extends DepositScreenTestCase
         $page = $this->client->followRedirect();
 
         self::assertSame($second, $page->filter('[data-state="current"]')->attr('data-question'), 'the next question is the current one');
-        self::assertCount($total - 2, $page->filter('[data-state="next"]'));
+        self::assertCount($total - $done - 2, $page->filter('[data-state="next"]'));
         self::assertCount(1, $page->filter('[data-testid="catalog-assistant-series-answered-question"][data-question="'.$first.'"]'));
         self::assertNotSame('', trim($page->filter('[data-testid="catalog-assistant-series-given"][data-question="'.$first.'"]')->text()), 'the answer is written in clear');
-        self::assertStringNotContainsString('Other:', $page->filter('[data-testid="catalog-assistant-series-given"]')->text(), 'the proposed answer is not an "other" answer');
-        self::assertStringContainsString('1 answer(s) out of '.$total, $page->filter('[data-testid="catalog-assistant-series-progress-text"]')->text());
+        self::assertStringNotContainsString('Other:', $page->filter('[data-testid="catalog-assistant-series-given"][data-question="'.$first.'"]')->text(), 'the proposed answer is not an "other" answer');
+        self::assertStringContainsString(($done + 1).' answer(s) out of '.$total, $page->filter('[data-testid="catalog-assistant-series-progress-text"]')->text());
         self::assertSame($before, AnalysisQuestionQuery::create()->findPk((int) $first)->getProposal(), 'the proposal is kept as it was');
         self::assertSame('answered', AnalysisQuestionQuery::create()->findPk((int) $first)->getStatus());
     }
@@ -328,6 +343,71 @@ final class SeriesScreensTest extends DepositScreenTestCase
 
         self::assertCount(20, $page->filter('[data-state="next"]'));
         self::assertStringContainsString(($open - 21).' more question(s) follow', $page->filter('[data-testid="catalog-assistant-series-more"]')->text());
+    }
+
+    public function testTheBoxThatTakesTheProposedAnswersSaysHowManyCategoriesAreNotSureOrNew(): void
+    {
+        ['series' => $series] = $this->analysedSeries();
+        $uri = '/admin/catalog-assistant/series/'.$series;
+
+        $announced = fn (): string => $this->get($uri)->filter('[data-testid="catalog-assistant-series-unanswered-doubtful"]')->text();
+
+        self::assertStringContainsString('would create, accepted this way: 1.', $announced(), 'the default category of the analysis is not in the shop, however sure the AI is');
+
+        (new SeriesRepository())->append($series, [
+            ...array_map(static fn (int $number): Proposal => new Proposal(ProposalKind::Family, 'DOUBT '.$number, 'Famille', ['%value%' => 'DOUBT '.$number, '%category%' => 'Casques zz'], ['category' => 'Casques zz'], [], 0.3, 'Unsure', 1), range(1, 7)),
+            new Proposal(ProposalKind::Family, 'SURE', 'Famille', ['%value%' => 'SURE', '%category%' => 'Casques zz'], ['category' => 'Casques zz'], [], 0.95, 'Sure', 1),
+            new Proposal(ProposalKind::Family, 'NEW', 'Famille', ['%value%' => 'NEW', '%category%' => 'Casques zz > Trial zz'], ['category' => 'Casques zz > Trial zz'], [], 0.95, 'New department', 1, true),
+        ]);
+
+        self::assertStringContainsString('would create, accepted this way: 9.', $announced(), 'seven unsure and one to create more, not the sure one');
+    }
+
+    public function testTheDepositOfAKnownSupplierSaysHowManyQuestionsHoldTheImportBackAndWhere(): void
+    {
+        $model = $this->savedModel();
+        $deposit = $this->depositFiles(['acme_tarif_2026.csv' => "Référence;Désignation;Famille\nHJ-1-S;Casque;CASQUES JET\n"], (string) $model->id);
+        $uri = '/admin/catalog-assistant/deposit/'.$deposit;
+
+        self::assertCount(0, $this->get($uri)->filter('[data-testid="catalog-assistant-deposit-blocking-questions"]'));
+
+        $family = static fn (string $subject): Proposal => new Proposal(ProposalKind::Family, $subject, 'Famille', ['%value%' => $subject, '%category%' => 'Casques zz'], ['category' => 'Casques zz'], [], 0.3, 'Unsure', 1);
+        $repository = new SeriesRepository();
+        $first = $repository->create('Acme', 'en_US', $model->id, null, [$family('ONE'), $family('TWO')]);
+        $second = $repository->create('Acme', 'en_US', $model->id, null, [$family('THREE')]);
+        $page = $this->get($uri);
+
+        self::assertStringContainsString('3 question(s)', $page->filter('[data-testid="catalog-assistant-deposit-blocking-questions"]')->text());
+        self::assertSame(
+            ['/admin/catalog-assistant/series/'.$first => 'Answer the questions (2)', '/admin/catalog-assistant/series/'.$second => 'Answer the questions (1)'],
+            array_combine(
+                $page->filter('[data-testid="catalog-assistant-deposit-blocking-series"]')->each(static fn (Crawler $node): string => (string) $node->attr('href')),
+                $page->filter('[data-testid="catalog-assistant-deposit-blocking-series"]')->each(static fn (Crawler $node): string => trim($node->text())),
+            ),
+        );
+    }
+
+    public function testTheDepositNoLongerSaysThereAreQuestionsOnceNoneWaits(): void
+    {
+        ['deposit' => $deposit, 'series' => $series] = $this->analysedSeries();
+        $state = fn (): string => $this->get('/admin/catalog-assistant/deposit/'.$deposit)->filter('[data-testid="catalog-assistant-deposit-series-state"]')->text();
+
+        self::assertStringContainsString('The analysis has questions for you.', $state());
+
+        $this->answerThePurchasePrice($series);
+        $repository = new SeriesRepository();
+
+        foreach ($repository->find($series)->openQuestions() as $question) {
+            $choice = \in_array($question->proposal->kind, [ProposalKind::Grouping, ProposalKind::Rule, ProposalKind::SkippedLine], true) ? 'yes' : 'proposed';
+            $this->post('/admin/catalog-assistant/series/'.$series.'/answer', ['_token' => $this->token(), 'question' => (string) $question->id, 'choice' => $choice]);
+        }
+
+        self::assertStringContainsString('finish the series', $state(), 'the model of a new supplier is not saved yet');
+        self::assertStringNotContainsString('has questions', $state());
+
+        $this->post('/admin/catalog-assistant/series/'.$series.'/finish', ['_token' => $this->token()]);
+
+        self::assertStringContainsString('No question of this analysis waits for you.', $state());
     }
 
     public function testTheDepositSaysWhatBecomesOfTheValuesBeyondTheBounds(): void
@@ -735,7 +815,7 @@ final class SeriesScreensTest extends DepositScreenTestCase
     {
         $model = (int) $this->savedModel('Weight supplier '.uniqid())->id;
         $weight = new Proposal(ProposalKind::Column, 'Poids (g)', 'Poids (g)', ['%column%' => 'Poids (g)', '%target%' => 'weight'], ['field' => 'weight', 'name' => null, 'locale' => null], [], 0.97, 'The header says so', 12, false, ['weightUnit' => 'g']);
-        $other = new Proposal(ProposalKind::Column, 'Titre', 'Titre', ['%column%' => 'Titre', '%target%' => 'title'], ['field' => 'title', 'name' => null, 'locale' => 'fr_FR'], [], 0.6, 'A title.', 12);
+        $other = new Proposal(ProposalKind::Column, 'Titre', 'Titre', ['%column%' => 'Titre', '%target%' => 'title'], ['field' => 'title', 'name' => null, 'locale' => 'fr_FR'], [], 0.99, 'A title.', 12);
         $series = (new SeriesRepository())->create('Weight series', 'en_US', $model, null, [$weight, $other]);
         $this->useInterfaceLanguage('fr_FR');
         $this->loginAs($this->factory->admin(['locale' => 'fr_FR']));
@@ -884,7 +964,11 @@ final class SeriesScreensTest extends DepositScreenTestCase
      */
     private function revisableSeries(): array
     {
-        $model = (int) $this->savedModel('Revision supplier '.uniqid())->id;
+        $saved = $this->savedModel('Revision supplier '.uniqid());
+        // A reference is only asked for a supplier whose files have no category column
+        $profile = $saved->profile;
+        unset($profile['columns']['Famille']);
+        $model = (int) (new SupplierModelRepository())->save($saved->withChanges(['profile' => $profile]))->id;
         $rule = ['type' => 'filter', 'column' => 'REF', 'notIn' => ['TOTAL'], 'reason' => 'Not an article'];
         $proposals = [
             'column' => new Proposal(ProposalKind::Column, 'PVC', 'PVC', ['%column%' => 'PVC', '%target%' => 'price'], ['field' => 'price', 'name' => null, 'locale' => null], [], 0.55, 'The values look like prices with taxes.', 510),

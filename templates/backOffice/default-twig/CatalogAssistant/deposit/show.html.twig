@@ -161,9 +161,19 @@
                                 {% endfor %}
                             </ul>
                         {% elseif analysis.series_id %}
-                            <p>
-                                {{ 'The analysis has questions for you.'|trans({}, domain) }}
-                                <a class="btn btn-sm btn-primary ms-2" href="{{ path('catalogassistant.series.show', {id: analysis.series_id}) }}" data-testid="catalog-assistant-deposit-series-link">{{ 'Answer the questions'|trans({}, domain) }}</a>
+                            {% if analysis.open_questions > 0 %}
+                                {% set state = 'The analysis has questions for you.' %}
+                                {% set action = 'Answer the questions' %}
+                            {% elseif analysis.to_finish %}
+                                {% set state = 'Every question has its answer: finish the series to save the supplier model.' %}
+                                {% set action = 'Finish the series' %}
+                            {% else %}
+                                {% set state = 'No question of this analysis waits for you.' %}
+                                {% set action = 'See the answers' %}
+                            {% endif %}
+                            <p data-testid="catalog-assistant-deposit-series-state">
+                                {{ state|trans({}, domain) }}
+                                <a class="btn btn-sm ms-2 {{ analysis.open_questions > 0 or analysis.to_finish ? 'btn-primary' : 'btn-outline-secondary' }}" href="{{ path('catalogassistant.series.show', {id: analysis.series_id}) }}" data-testid="catalog-assistant-deposit-series-link">{{ action|trans({}, domain) }}</a>
                             </p>
                             {# Once a simulation is over, what it reports is what will be created #}
                             {% if simulation_creations is null %}
@@ -269,6 +279,15 @@
                 {% endif %}
                 {% if preparation is not null and preparation.job_waiting %}
                     <div class="alert alert-warning" data-testid="catalog-assistant-deposit-preparation-job-waiting">{{ preparation.dry_run ? 'The simulation is waiting: no worker took it yet'|trans({}, domain) : 'The import is waiting: no worker took it yet'|trans({}, domain) }}</div>
+                {% endif %}
+
+                {% if blocking_questions.total > 0 %}
+                    <div class="alert alert-warning" data-testid="catalog-assistant-deposit-blocking-questions">
+                        {{ '%count% question(s) about a category, a value or a purchase price wait for your answer: answer the questions of this supplier before importing'|trans({'%count%': blocking_questions.total}, domain) }}
+                        {% for series_id, waiting in blocking_questions.series %}
+                            <a class="btn btn-sm btn-outline-primary ms-2" href="{{ path('catalogassistant.series.show', {id: series_id}) }}" data-testid="catalog-assistant-deposit-blocking-series">{{ 'Answer the questions (%count%)'|trans({'%count%': waiting}, domain) }}</a>
+                        {% endfor %}
+                    </div>
                 {% endif %}
 
                 <h2 class="h6">{{ 'Simulation'|trans({}, domain) }}</h2>

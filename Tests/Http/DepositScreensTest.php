@@ -536,7 +536,7 @@ final class DepositScreensTest extends DepositScreenTestCase
         $page = $this->get($seriesUri);
         self::assertCount(2, $page->filter('[data-testid="catalog-assistant-series-question"]'), 'the grouping is under the threshold, and the price that looks like a purchase price is never accepted in a block');
         self::assertSame('Reference', trim($page->filter('[data-testid="catalog-assistant-series-column-target"]')->first()->text()), 'the answered column is written in the model');
-        self::assertSame(['grouping', 'column'], $page->filter('[data-testid="catalog-assistant-series-question"]')->each(static fn (Crawler $node): ?string => $node->attr('data-kind')));
+        self::assertSame(['column', 'grouping'], $page->filter('[data-testid="catalog-assistant-series-question"]')->each(static fn (Crawler $node): ?string => $node->attr('data-kind')));
 
         $this->post($seriesUri.'/finish', ['_token' => $this->token()]);
         $this->client->followRedirect();

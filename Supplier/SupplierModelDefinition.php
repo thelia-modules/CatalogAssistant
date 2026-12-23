@@ -260,9 +260,14 @@ final readonly class SupplierModelDefinition
             'family' => null === $column || 'category' === ($target['field'] ?? null),
             'attribute_value' => null === $column || ('attribute' === ($target['field'] ?? null)
                 && mb_strtolower(trim((string) ($target['name'] ?? $column))) === mb_strtolower(trim((string) $attribute))),
-            'reference' => !\in_array('category', array_column($this->profile['columns'], 'field'), true),
+            'reference' => !$this->readsACategoryColumn(),
             default => true,
         };
+    }
+
+    public function readsACategoryColumn(): bool
+    {
+        return \in_array('category', array_column($this->profile['columns'], 'field'), true);
     }
 
     /**

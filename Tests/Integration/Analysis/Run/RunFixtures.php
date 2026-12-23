@@ -25,7 +25,6 @@ use CatalogAssistant\Analysis\FileSampler;
 use CatalogAssistant\Analysis\MarkPlanner;
 use CatalogAssistant\Analysis\NewValueResolver;
 use CatalogAssistant\Analysis\ProfileRows;
-use CatalogAssistant\Analysis\ReviewMarkRepository;
 use CatalogAssistant\Analysis\Run\AnalysisLauncher;
 use CatalogAssistant\Analysis\Run\AnalysisOutcomeSerializer;
 use CatalogAssistant\Analysis\Run\AnalysisRunner;
@@ -103,7 +102,6 @@ trait RunFixtures
             new SeriesArranger(),
             new AnswerApplier(),
             new MarkPlanner(),
-            new ReviewMarkRepository(),
             new SeriesRepository(),
         );
     }

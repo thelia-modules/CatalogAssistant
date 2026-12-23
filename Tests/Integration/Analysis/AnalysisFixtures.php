@@ -60,7 +60,6 @@ trait AnalysisFixtures
             new SeriesArranger(),
             new AnswerApplier(),
             new MarkPlanner(),
-            new ReviewMarkRepository(),
             new SeriesRepository(),
         );
     }

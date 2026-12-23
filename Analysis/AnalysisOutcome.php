@@ -25,8 +25,7 @@ use Symfony\Component\DependencyInjection\Attribute\Exclude;
 final readonly class AnalysisOutcome
 {
     /**
-     * @param list<RecognitionCandidate>                                                              $candidates the two models to choose from when ambiguous
-     * @param list<array{kind: string, name: string, column: ?string, attribute: ?string, rows: int}> $creations  what is created in the shop without a question (see Creations)
+     * @param list<RecognitionCandidate> $candidates the two models to choose from when ambiguous
      */
     public function __construct(
         public OutcomeStatus $status,
@@ -38,7 +37,6 @@ final readonly class AnalysisOutcome
         public int $appliedWithoutQuestion = 0,
         public int $deferredReferences = 0,
         public int $deferredValues = 0,
-        public array $creations = [],
         public int $unmatchedValues = 0,
     ) {
     }

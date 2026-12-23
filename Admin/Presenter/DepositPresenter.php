@@ -94,6 +94,7 @@ final readonly class DepositPresenter
             'analysis' => $analysis,
             'asked_again' => $this->askedAgain($deposit, $analysis['series_id'] ?? null),
             'waiting_series' => null === $model?->id ? null : $this->series->openIdOfModel($model->id),
+            'blocking_questions' => $this->blockingQuestions($model),
             'waiting_values' => $this->waitingValues($model, $analysis),
             'preparation' => $preparation,
             'unmatched_files' => \array_slice($unmatched, 0, self::MAX_UNMATCHED_SHOWN),
@@ -111,6 +112,18 @@ final readonly class DepositPresenter
             'max_refresh_round' => self::MAX_REFRESH_ROUNDS,
             'console_command' => self::CONSOLE_COMMAND,
         ];
+    }
+
+    /**
+     * The questions that hold back the import, counted by the series that asks them.
+     *
+     * @return array{total: int, series: array<int, int>}
+     */
+    private function blockingQuestions(?SupplierModelDefinition $model): array
+    {
+        $waiting = null === $model?->id ? [] : $this->series->questionsBlockingImport($model->id);
+
+        return ['total' => \count($waiting), 'series' => array_count_values(array_map(static fn (Question $question): int => $question->seriesId, $waiting))];
     }
 
     /**
@@ -234,6 +247,7 @@ final readonly class DepositPresenter
         $created = AnalysisRunQuery::create()->findPk($progress->runId)?->getCreatedAt();
         $age = null === $created ? 0 : max(0, time() - $created->getTimestamp());
         $outcome = $progress->outcome ?? [];
+        $series = isset($outcome['seriesId']) ? $this->series->find((int) $outcome['seriesId']) : null;
 
         return [
             'run_id' => $progress->runId,
@@ -246,6 +260,9 @@ final readonly class DepositPresenter
             'outcome_status' => $outcome['status'] ?? null,
             'model_id' => $outcome['modelId'] ?? null,
             'series_id' => $outcome['seriesId'] ?? null,
+            'open_questions' => true === $series?->isOpen() ? \count($series->openQuestions()) : 0,
+            // The model of a supplier the module does not know yet is only saved when its series is finished
+            'to_finish' => true === $series?->isOpen() && null === $series->supplierModelId,
             'creations' => isset($outcome['seriesId']) ? $this->creations->ofSeries((int) $outcome['seriesId']) : ['total' => 0, 'items' => []],
             'candidates' => $outcome['candidates'] ?? [],
             'cost' => $outcome['cost'] ?? null,

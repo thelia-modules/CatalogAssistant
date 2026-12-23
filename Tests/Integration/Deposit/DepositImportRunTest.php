@@ -111,7 +111,7 @@ final class DepositImportRunTest extends DepositTestCase
         $deposit = $this->simulated();
         $series = (new SeriesRepository())->create('Acme', 'en_US', $deposit->supplierModelId, null, [new Proposal(ProposalKind::Family, 'GLOVES', 'Famille', ['%value%' => 'GLOVES'], ['category' => ''], [], 0.0, Proposal::UNANSWERED_REASON, 1, false, [Proposal::UNANSWERED => true])]);
 
-        self::assertStringContainsString('gave no usable answer', $this->refusal(fn () => $this->launcher()->import($deposit->id, 3)));
+        self::assertStringContainsString('wait for your answer', $this->refusal(fn () => $this->launcher()->import($deposit->id, 3)));
 
         $question = (new SeriesRepository())->find($series)->openQuestions()[0];
         (new SeriesRepository())->markAnswered($question->id, ['category' => 'Gloves']);
@@ -126,7 +126,33 @@ final class DepositImportRunTest extends DepositTestCase
         $repository->create('Acme', 'en_US', $deposit->supplierModelId, null, [new Proposal(ProposalKind::Family, 'GLOVES', 'Famille', ['%value%' => 'GLOVES'], ['category' => ''], [], 0.0, Proposal::UNANSWERED_REASON, 1, false, [Proposal::UNANSWERED => true])]);
         $repository->create('Acme', 'en_US', $deposit->supplierModelId, null, [new Proposal(ProposalKind::Family, 'BOOTS', 'Famille', ['%value%' => 'BOOTS'], ['category' => 'Boots'], [], 0.5, 'Unsure', 1, true)]);
 
-        self::assertStringContainsString('gave no usable answer', $this->refusal(fn () => $this->launcher()->import($deposit->id, 3)));
+        self::assertStringContainsString('wait for your answer', $this->refusal(fn () => $this->launcher()->import($deposit->id, 3)));
+    }
+
+    public function testAnImportIsRefusedWhileTheQuestionOfACategoryOrAValueWaits(): void
+    {
+        $deposit = $this->simulated();
+        $repository = new SeriesRepository();
+        $series = $repository->create('Acme', 'en_US', $deposit->supplierModelId, null, [
+            new Proposal(ProposalKind::Family, 'GLOVES', 'Famille', ['%value%' => 'GLOVES'], ['category' => 'Gloves'], [], 0.79, 'Unsure', 1),
+            new Proposal(ProposalKind::AttributeValue, 'XXXL', 'Taille', ['%value%' => 'XXXL'], ['value' => '2XL'], [], 0.3, 'Unsure', 1, false, ['attribute' => 'Taille', 'isNew' => false]),
+        ]);
+
+        self::assertStringContainsString('wait for your answer', $this->refusal(fn () => $this->launcher()->import($deposit->id, 3)));
+
+        [$family, $value] = $repository->find($series)->openQuestions();
+        $repository->markAnswered($family->id, ['category' => 'Gloves']);
+
+        self::assertStringContainsString('wait for your answer', $this->refusal(fn () => $this->launcher()->import($deposit->id, 3)), 'an attribute value waits as a category does');
+
+        $repository->markAnswered($value->id, ['value' => '2XL']);
+        $repository->append($series, [new Proposal(ProposalKind::Family, 'BOOTS', 'Famille', ['%value%' => 'BOOTS'], ['category' => 'Boots'], [], 0.95, 'Sure', 1, true)]);
+
+        self::assertStringContainsString('wait for your answer', $this->refusal(fn () => $this->launcher()->import($deposit->id, 3)), 'a category to create waits too, however sure the AI is');
+
+        $repository->markAnswered($repository->find($series)->openQuestions()[0]->id, ['category' => 'Boots']);
+
+        self::assertSame('queued', $this->launcher()->import($deposit->id, 3)->status);
     }
 
     public function testAnImportIsRefusedWhileItsFilesHoldAValueLeftWithoutAMatch(): void

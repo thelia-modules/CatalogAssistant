@@ -14,7 +14,6 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Tests\Integration\Analysis\Run;
 
-use CatalogAssistant\Admin\Presenter\CreationsPresenter;
 use CatalogAssistant\Ai\AiCallFailed;
 use CatalogAssistant\Analysis\AnalysisOutcome;
 use CatalogAssistant\Analysis\DepositInput;
@@ -117,26 +116,6 @@ final class AnalysisRunnerTest extends IntegrationTestCase
         self::assertSame(['%found%' => '9', '%max%' => '8'], $progress->errorParameters);
         self::assertFalse($progress->retryLater);
         self::assertSame([], $gateway->requests);
-    }
-
-    public function testWhatIsCreatedBeyondTheQuestionsIsListedForTheSeries(): void
-    {
-        $saved = $this->saveAcme();
-        $matches = array_map(static fn (int $id): array => ['id' => $id, 'target' => 'Casques zz > Trial zz', 'alternatives' => [], 'certainty' => 0.9, 'reason' => 'Trial helmets'], range(1, 25));
-        $families = array_map(static fn (int $number): string => \sprintf('%02d-1-M;Item;FAMILY %02d;M;10,00', $number, $number), range(1, 25));
-        $runId = $this->queued($this->storeDeposit($this->deposit([...$this->knownLines(), ...$families]), $saved->id)->getId());
-
-        $this->runner(new ScriptedGateway([self::matchesAnswer($matches)]))->run($runId);
-
-        $presenter = new CreationsPresenter($this->launcher(new RecordingBus()));
-        $seriesId = (int) $this->progressOf($runId)->outcome['seriesId'];
-
-        self::assertSame(
-            ['total' => 1, 'items' => [['kind' => 'category', 'name' => 'Casques zz > Trial zz', 'column' => 'Famille', 'attribute' => null, 'rows' => 5]]],
-            $presenter->ofSeries($seriesId),
-            'the twenty questions ask for twenty families, the five others are created without a question',
-        );
-        self::assertSame(['total' => 0, 'items' => []], $presenter->ofSeries($seriesId + 1));
     }
 
     public function testADepositOfAKnownSupplierWithoutNewValueCostsNoRequestAndWritesAnOutcomeOfNoRequest(): void

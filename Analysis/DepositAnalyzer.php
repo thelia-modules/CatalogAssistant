@@ -44,7 +44,6 @@ final readonly class DepositAnalyzer
         private SeriesArranger $arranger,
         private AnswerApplier $applier,
         private MarkPlanner $planner,
-        private ReviewMarkRepository $marks,
         private SeriesRepository $series,
     ) {
     }
@@ -106,7 +105,7 @@ final readonly class DepositAnalyzer
 
         $resolution = $this->resolver->resolve($model, $files, $shop, $locale, $asked, $reasonLocale, $again);
 
-        [$updated, $seriesId, $applied, $overflow] = Atomically::run(function () use ($modelId, $resolution, $again, $locale): array {
+        [$updated, $seriesId, $applied] = Atomically::run(function () use ($modelId, $resolution, $again, $locale): array {
             $this->series->lockModel($modelId);
             $model = $this->models->find($modelId) ?? throw new \InvalidArgumentException('This supplier model does not exist.');
             $open = $this->series->openIdOfModel($modelId);
@@ -117,32 +116,27 @@ final readonly class DepositAnalyzer
             }
 
             [$applied, $new] = $this->sortAgainstQuestions($model, $resolution, $current, $again);
-            $taken = null === $open ? [] : array_filter($this->series->find($open)?->openQuestions() ?? [], static fn (Question $question): bool => !$question->proposal->isUnanswered());
-            $arranged = $this->arranger->arrange($new, max(0, AnalysisBounds::MAXIMUM_QUESTIONS - \count($taken)));
-
-            [$updated, $marks] = $this->withMarks($this->applier->applyAll($this->applier->applyAll($model, $applied), $arranged['overflow']), $arranged['overflow'], $model->certaintyThreshold);
+            // A value that is not applied creates something, or the AI is not sure of it, or gave no answer: each is asked,
+            // whatever the number of questions already waiting (see SeriesArranger)
+            $updated = $this->applier->applyAll($model, $applied);
             // A value that has its question waits there, not among the values left without a match
-            $asked = $current + array_flip(array_map(static fn (Proposal $proposal): string => NewValueResolver::keyOf($proposal->kind, $proposal->column, $proposal->subject), $arranged['questions']));
+            $asked = $current + array_flip(array_map(static fn (Proposal $proposal): string => NewValueResolver::keyOf($proposal->kind, $proposal->column, $proposal->subject), $new));
             $updated = $updated->withUnmatched($resolution->left)->keepingUnmatched(static fn (array $entry): bool => !isset($asked[NewValueResolver::keyOf(ProposalKind::from($entry['kind']), $entry['column'], $entry['value'])]));
 
             if ($updated->toArray() !== $model->toArray()) {
                 $updated = $this->models->save($updated);
             }
 
-            foreach ($marks as $mark) {
-                $this->marks->add($modelId, $mark['column'], $mark['value'], $mark['reason']);
-            }
-
             if (null !== $open) {
-                [] === $arranged['questions'] || $this->series->append($open, $arranged['questions']);
-            } elseif ([] !== $arranged['questions']) {
-                $open = $this->series->create($model->name, $locale, $modelId, null, $arranged['questions']);
+                [] === $new || $this->series->append($open, $new);
+            } elseif ([] !== $new) {
+                $open = $this->series->create($model->name, $locale, $modelId, null, $new);
             }
 
-            return [$updated, $open, $applied, $arranged['overflow']];
+            return [$updated, $open, $applied];
         });
 
-        return new AnalysisOutcome(OutcomeStatus::Recognized, $updated, $seriesId, [], $resolution->cost, $resolution->requests, \count($overflow) + \count($applied), $resolution->deferredReferences, $resolution->deferredValues, Creations::of($overflow), \count($resolution->left));
+        return new AnalysisOutcome(OutcomeStatus::Recognized, $updated, $seriesId, [], $resolution->cost, $resolution->requests, \count($applied), $resolution->deferredReferences, $resolution->deferredValues, \count($resolution->left));
     }
 
     /**
@@ -264,19 +258,18 @@ final readonly class DepositAnalyzer
         $shop = new ShopIndex($snapshot, $exclusions);
 
         $resolution = $this->resolver->resolve($analysis->candidate, $files, $shop, $locale, [], $reasonLocale);
-        $arranged = $this->arranger->arrange([...$analysis->proposals, ...$resolution->proposals]);
+        $arranged = $this->arranger->arrange([...$analysis->proposals, ...$resolution->proposals], $analysis->skeleton->certaintyThreshold);
 
         [$base, $marks] = $this->withMarks($this->applier->applyAll($this->applier->applyAll($analysis->skeleton, $resolution->applied), $arranged['overflow']), $arranged['overflow'], $analysis->skeleton->certaintyThreshold);
         $base = $base->withUnmatched($resolution->left);
 
         $seriesId = $this->series->create($modelName, $locale, null, $base, $arranged['questions'], $marks);
 
-        return new AnalysisOutcome(OutcomeStatus::Analysed, $base, $seriesId, [], bcadd($analysis->cost, $resolution->cost, 6), $analysis->attempts + $resolution->requests, \count($arranged['overflow']) + \count($resolution->applied), $resolution->deferredReferences, $resolution->deferredValues, Creations::of($arranged['overflow']), \count($resolution->left));
+        return new AnalysisOutcome(OutcomeStatus::Analysed, $base, $seriesId, [], bcadd($analysis->cost, $resolution->cost, 6), $analysis->attempts + $resolution->requests, \count($arranged['overflow']) + \count($resolution->applied), $resolution->deferredReferences, $resolution->deferredValues, \count($resolution->left));
     }
 
     /**
-     * A proposal that goes in without a question is marked "to review" when the AI was not sure of it, and whatever its certainty
-     * when it creates something in the shop (a category, a value of an attribute).
+     * A proposal that goes in without a question is marked "to review" when the AI was not sure of it.
      *
      * @param list<Proposal> $overflow
      *
@@ -287,7 +280,7 @@ final readonly class DepositAnalyzer
         $marks = [];
 
         foreach ($overflow as $proposal) {
-            if ($proposal->certainty < $threshold || $proposal->createsSomething()) {
+            if ($proposal->needsReview($threshold)) {
                 [$model, $mark] = $this->planner->plan($model, $proposal);
                 null === $mark || $marks[] = $mark;
             }
