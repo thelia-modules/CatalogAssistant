@@ -17,7 +17,7 @@ namespace CatalogAssistant\Analysis;
 use Symfony\Component\DependencyInjection\Attribute\Exclude;
 
 /**
- * The questions the analysis of one deposit asks, at most AnalysisBounds::MAXIMUM_QUESTIONS, most concerned lines first.
+ * The questions the analysis of one deposit asks, in the order SeriesArranger lists them.
  */
 #[Exclude]
 final readonly class Series

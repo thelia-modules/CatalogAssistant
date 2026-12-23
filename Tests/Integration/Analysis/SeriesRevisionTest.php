@@ -88,6 +88,54 @@ final class SeriesRevisionTest extends IntegrationTestCase
         self::assertSame($bothAnswered, $this->modelJson($model), 'the first column is back before the second one, byte for byte');
     }
 
+    public function testASeriesIsReadInTheOrderOfItsQuestionsWhenEachWasAddedLater(): void
+    {
+        $model = $this->saveAcme();
+        $series = $this->knownSeries($model, [new Proposal(ProposalKind::Family, 'SURE', 'Famille', [], ['category' => 'Casques zz'], [], 0.9, 'A reason', 90)]);
+        (new SeriesRepository())->append($series, [
+            self::proposal(ProposalKind::Family, 'DOUBT', 'Famille', ['category' => 'Casques zz']),
+            $this->family('NEW', 'Famille', 'Casques zz > Trial zz'),
+            new Proposal(ProposalKind::Family, 'LOST', 'Famille', [], ['category' => ''], [], 0.0, Proposal::UNANSWERED_REASON, 1, false, [Proposal::UNANSWERED => true]),
+        ]);
+
+        self::assertSame(['LOST', 'NEW', 'DOUBT', 'SURE'], array_map(static fn (Question $question): string => $question->proposal->subject, (new SeriesRepository())->find($series)->questions));
+    }
+
+    public function testAColumnGivenBackGoesToItsPlaceInTheOrderTheSeriesListsNotTheStoredOne(): void
+    {
+        $model = $this->saveAcme();
+        // Stored with the column of the fewest lines first, listed with it second
+        $series = $this->knownSeries($model, [$this->column('PVC', 'price'), new Proposal(ProposalKind::Column, 'PVD', 'PVD', [], ['field' => 'price', 'name' => null, 'locale' => null], [], 0.55, 'A reason', 40)]);
+        [$first, $second] = array_map(static fn (Question $question): int => $question->id, (new SeriesRepository())->find($series)->questions);
+        $answer = ['field' => 'price', 'name' => null, 'locale' => null];
+
+        $this->service()->answer($first, $answer);
+        $this->service()->answer($second, $answer);
+        $bothAnswered = $this->modelJson($model);
+
+        $this->service()->revise($first, ['field' => 'ignore']);
+        $this->service()->revise($first, $answer);
+
+        self::assertSame($bothAnswered, $this->modelJson($model));
+    }
+
+    public function testAReferenceIsNoLongerAskedOnceAColumnIsReadAsTheCategory(): void
+    {
+        $models = new SupplierModelRepository();
+        $model = $this->saveAcmeWithoutCategoryColumn();
+        $series = $this->knownSeries($model, [self::proposal(ProposalKind::Reference, 'HJ-1', 'REF', ['category' => 'Casques zz'])]);
+
+        self::assertCount(1, (new SeriesRepository())->find($series)->openQuestions());
+        self::assertCount(1, (new SeriesRepository())->questionsBlockingImport((int) $model->id));
+
+        $profile = $model->profile;
+        $profile['columns']['Famille'] = ['field' => 'category'];
+        $models->save($model->withChanges(['profile' => $profile]));
+
+        self::assertSame([], (new SeriesRepository())->find($series)->openQuestions());
+        self::assertSame([], (new SeriesRepository())->questionsBlockingImport((int) $model->id));
+    }
+
     public function testAColumnThatCarriesTheValuesAnsweredForItCannotChangeWhatItHolds(): void
     {
         $series = $this->unknownSeries([$this->column('Famille', 'category'), $this->family('JET HELMETS', 'Famille', 'Casques zz > Jet zz')]);
@@ -205,7 +253,8 @@ final class SeriesRevisionTest extends IntegrationTestCase
     #[DataProvider('revisableAnswers')]
     public function testEveryOtherKindOfDictionaryOrColumnAnswerCanBeGivenAgainWithoutATrace(Proposal $proposal, array $first, array $second): void
     {
-        $model = $this->saveAcme();
+        // A reference is only asked for a supplier whose files have no category column
+        $model = ProposalKind::Reference === $proposal->kind ? $this->saveAcmeWithoutCategoryColumn() : $this->saveAcme();
         $series = $this->knownSeries($model, [$proposal]);
         $question = $this->questionId($series);
 
@@ -359,6 +408,15 @@ final class SeriesRevisionTest extends IntegrationTestCase
         $this->expectException(\InvalidArgumentException::class);
 
         $this->service()->revise(999999, ['field' => 'ignore']);
+    }
+
+    private function saveAcmeWithoutCategoryColumn(): SupplierModelDefinition
+    {
+        $data = self::acmeShopData('Reference zz');
+        unset($data['profile']['columns']['Famille']);
+        $data['profile']['rules'] = [];
+
+        return (new SupplierModelRepository())->save(SupplierModelDefinition::fromArray($data));
     }
 
     private function service(): SeriesService

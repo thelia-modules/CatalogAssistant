@@ -14,11 +14,13 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Analysis;
 
+use CatalogAssistant\Supplier\SupplierModelDefinition;
 use Symfony\Component\DependencyInjection\Attribute\Exclude;
 
 /**
  * One thing the AI proposes, with the answer it proposes, how sure it is and why. It becomes a question of
- * the series, or is applied as it stands when the series is already full.
+ * the series, or is applied as it stands when the series is already full, never a category or a value that creates
+ * something or that the AI is not sure of.
  */
 #[Exclude]
 final readonly class Proposal
@@ -81,6 +83,44 @@ final readonly class Proposal
     public function isUnanswered(): bool
     {
         return true === ($this->details[self::UNANSWERED] ?? false);
+    }
+
+    /**
+     * True for a category or a value of an attribute the AI is less sure of than the model asks: it is never written
+     * without the answer of the merchant, unless he takes it himself when he finishes the series.
+     */
+    public function isDoubtful(float $certaintyThreshold): bool
+    {
+        return $this->kind->choosesInTheShop() && $this->certainty < $certaintyThreshold;
+    }
+
+    /**
+     * True for a question that takes none of the places of a series: a value without an answer, a category or a value
+     * that creates something or that the AI is not sure of. It is asked whatever the number of questions.
+     */
+    public function isAlwaysAsked(float $certaintyThreshold): bool
+    {
+        return $this->isUnanswered() || $this->createsSomething() || $this->isDoubtful($certaintyThreshold);
+    }
+
+    /**
+     * True when the proposal, taken without an answer of its own, puts the sheets it touches in review: the AI is not sure
+     * of it, or it creates something in the shop.
+     */
+    public function needsReview(float $certaintyThreshold): bool
+    {
+        return $this->certainty < $certaintyThreshold || $this->createsSomething();
+    }
+
+    /**
+     * True for a proposal about a value that the model leaves with nothing to ask: its column is read as another field, or,
+     * for a reference, a column is now read as the category.
+     */
+    public function isOvertakenBy(SupplierModelDefinition $model): bool
+    {
+        return ProposalKind::Reference === $this->kind
+            ? $model->readsACategoryColumn()
+            : $model->readsAsAnotherField($this->kind->value, $this->column, $this->details['attribute'] ?? null);
     }
 
     /**

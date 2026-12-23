@@ -183,37 +183,28 @@ final class DepositAnalyzerTest extends IntegrationTestCase
         $service->answer($questionId, ['category' => 'Blousons zz']);
     }
 
-    public function testBeyondTwentyQuestionsTheOthersTakeTheirBestAnswerAndLeaveAMarkForTheirSheets(): void
+    public function testEveryDoubtfulCategoryIsAskedAndTheOnesTakenAtTheEndAreMarkedToReview(): void
     {
         $saved = $this->saveAcme();
-        $families = array_map(static fn (int $number): string => \sprintf('FAMILY %02d', $number), range(1, 25));
-        $lines = [...$this->knownLines(), ...array_map(static fn (string $family): string => \sprintf('%s-1-M;Item;%s;M;10,00', substr($family, -2), $family), $families)];
-        $matches = array_map(static fn (int $id): array => ['id' => $id, 'target' => 'Casques zz > Jet zz', 'alternatives' => [], 'certainty' => 0.5, 'reason' => 'Looks like helmets'], range(1, 25));
-        $gateway = new ScriptedGateway([self::matchesAnswer($matches)]);
+        $gateway = new ScriptedGateway([self::matchesAnswer(self::answersFor(25, 0.5))]);
 
-        $outcome = $this->analyzer($gateway)->analyse('Whatever', $this->deposit($lines), $this->locale());
+        $outcome = $this->analyzer($gateway)->analyse('Whatever', $this->deposit([...$this->knownLines(), ...$this->families(25)]), $this->locale());
 
         self::assertCount(1, $gateway->requests);
-        self::assertSame(5, $outcome->appliedWithoutQuestion);
+        self::assertSame(0, $outcome->appliedWithoutQuestion);
+        self::assertCount(25, (new SeriesRepository())->find((int) $outcome->seriesId)->questions);
+        self::assertCount(2, (new SupplierModelRepository())->find((int) $saved->id)->dictionaries['families'], 'none is written before its answer');
+        self::assertSame([], (new ReviewMarkRepository())->forModel((int) $saved->id));
 
-        $series = (new SeriesRepository())->find((int) $outcome->seriesId);
-
-        self::assertCount(20, $series->questions);
-        self::assertSame(range(1, 20), array_map(static fn ($question): int => (int) substr($question->proposal->subject, -2), $series->questions));
+        $this->seriesService()->finish((int) $outcome->seriesId, true);
 
         $model = (new SupplierModelRepository())->find((int) $saved->id);
-
-        foreach (range(21, 25) as $number) {
-            self::assertSame('Casques zz > Jet zz', $model->dictionaries['families']['FAMILY '.$number], 'the best answer is applied');
-        }
-
-        self::assertArrayNotHasKey('FAMILY 20', $model->dictionaries['families']);
+        self::assertSame('Casques zz > Jet zz', $model->dictionaries['families']['FAMILY 25'], 'the proposed answer is taken');
 
         $marks = (new ReviewMarkRepository())->forModel((int) $saved->id);
-
-        self::assertSame(['family 21', 'family 22', 'family 23', 'family 24', 'family 25'], array_column($marks, 'value'));
+        self::assertCount(25, $marks);
         self::assertSame(['Famille (as in the file)'], array_values(array_unique(array_column($marks, 'column'))));
-        self::assertSame('Looks like helmets', $marks[0]['reason']);
+        self::assertSame('Looks like it', $marks[0]['reason']);
         self::assertSame(['type' => 'regex', 'column' => 'Famille', 'target' => 'Famille (as in the file)', 'pattern' => '/^/', 'replacement' => ''], $model->profile['rules'][0], 'the copy of the column is read before the dictionary rewrites it');
     }
 
@@ -294,9 +285,9 @@ final class DepositAnalyzerTest extends IntegrationTestCase
         $open = (new SeriesRepository())->find($series->id)->openQuestions();
 
         self::assertCount(2, $open, 'the grouping is under the threshold, and the purchase price is never accepted in a block');
-        self::assertSame([ProposalKind::Grouping, ProposalKind::Column], array_map(static fn ($question): ProposalKind => $question->proposal->kind, $open));
+        self::assertSame([ProposalKind::Column, ProposalKind::Grouping], array_map(static fn ($question): ProposalKind => $question->proposal->kind, $open));
 
-        $service->answer($open[0]->id, ['accept' => true]);
+        $service->answer($open[1]->id, ['accept' => true]);
         $this->answerThePurchasePrice($service, $series->id);
         $model = $service->finish($series->id);
 
@@ -462,7 +453,7 @@ final class DepositAnalyzerTest extends IntegrationTestCase
         $series = (new SeriesRepository())->find((int) $outcome->seriesId);
         $asked = array_map(static fn ($question): string => $question->proposal->subject, $series->questions);
 
-        self::assertCount(20, $series->questions);
+        self::assertCount(25, $series->questions, 'the 24 doubtful ones are all asked');
         self::assertSame('FAMILY 21', $asked[0], 'what creates a category is asked first');
         self::assertTrue($series->questions[0]->proposal->creates);
         self::assertNotContains('FAMILY 21', array_keys((new SupplierModelRepository())->find((int) $saved->id)->dictionaries['families']), 'nothing is created without the answer');
@@ -485,19 +476,33 @@ final class DepositAnalyzerTest extends IntegrationTestCase
         self::assertArrayHasKey('FAMILY 01', (new SupplierModelRepository())->find((int) $saved->id)->dictionaries['families']);
     }
 
-    public function testAProposalThatCreatesAndStillOverflowsIsMarkedToReviewWhateverItsCertainty(): void
+    public function testEveryCreationIsAskedHoweverSureTheAiIsAndWhateverTheNumberOfQuestions(): void
     {
         $saved = $this->saveAcme();
         $matches = array_map(static fn (int $id): array => ['id' => $id, 'target' => 'Casques zz > Trial zz', 'alternatives' => [], 'certainty' => 0.9, 'reason' => 'Trial helmets'], range(1, 25));
 
         $outcome = $this->analyzer(new ScriptedGateway([self::matchesAnswer($matches)]))->analyse('Whatever', $this->deposit([...$this->knownLines(), ...$this->families(25)]), $this->locale());
 
-        self::assertSame(5, $outcome->appliedWithoutQuestion);
+        self::assertSame(0, $outcome->appliedWithoutQuestion);
+        self::assertCount(25, (new SeriesRepository())->find((int) $outcome->seriesId)->openQuestions());
+        self::assertCount(2, (new SupplierModelRepository())->find((int) $saved->id)->dictionaries['families'], 'nothing is created without the answer');
+        self::assertSame([], (new ReviewMarkRepository())->forModel((int) $saved->id));
+    }
 
-        $marks = (new ReviewMarkRepository())->forModel((int) $saved->id);
+    public function testACreationOfALaterDepositIsAskedBehindThirtyDoubtfulQuestions(): void
+    {
+        $saved = $this->saveAcme();
+        $first = $this->analyzer(new ScriptedGateway([self::matchesAnswer(self::answersFor(30, 0.5))]))->analyse('Whatever', $this->deposit([...$this->knownLines(), ...$this->families(30)]), $this->locale());
+        $next = new ScriptedGateway([self::matchesAnswer([['id' => 1, 'target' => 'Casques zz > Trial zz', 'alternatives' => [], 'certainty' => 0.9, 'reason' => 'Trial helmets']])]);
 
-        self::assertSame(['family 21', 'family 22', 'family 23', 'family 24', 'family 25'], array_column($marks, 'value'));
-        self::assertSame('Trial helmets', $marks[0]['reason']);
+        $second = $this->analyzer($next)->analyse('Whatever', $this->deposit([...$this->knownLines(), ...$this->families(31)], 'acme-next.csv'), $this->locale());
+
+        self::assertSame($first->seriesId, $second->seriesId);
+        self::assertSame(0, $second->appliedWithoutQuestion);
+        $questions = (new SeriesRepository())->find((int) $second->seriesId)->openQuestions();
+        self::assertCount(31, $questions);
+        self::assertSame('FAMILY 31', $questions[0]->proposal->subject, 'added last, read first: it creates a category');
+        self::assertArrayNotHasKey('FAMILY 31', (new SupplierModelRepository())->find((int) $saved->id)->dictionaries['families']);
     }
 
     public function testADepositMadeWhileASeriesOfTheModelIsOpenGetsThatSeriesBackWithoutRequest(): void
@@ -722,8 +727,8 @@ final class DepositAnalyzerTest extends IntegrationTestCase
         $second = $this->analyzer(new ScriptedGateway([$doubtful, $doubtful]))->analyse('Whatever', $this->deposit([...$this->knownLines(), ...$this->families(25), ...$more], 'acme-next.csv'), $this->locale());
 
         self::assertSame($first->seriesId, $second->seriesId);
-        self::assertCount(45, (new SeriesRepository())->find((int) $first->seriesId)->openQuestions(), '25 without an answer and 20 doubtful ones');
-        self::assertSame(2, $second->appliedWithoutQuestion);
+        self::assertCount(47, (new SeriesRepository())->find((int) $first->seriesId)->openQuestions(), '25 without an answer and 22 doubtful ones');
+        self::assertSame(0, $second->appliedWithoutQuestion);
     }
 
     public function testTheOpenSeriesOfAnUnknownSupplierHasItsUnansweredValuesAskedAgain(): void
@@ -743,6 +748,23 @@ final class DepositAnalyzerTest extends IntegrationTestCase
 
         self::assertSame('Casques zz > Jet zz', $series->proposedModel['dictionaries']['families']['CASQUES JET']);
         self::assertSame([], array_filter($series->openQuestions(), static fn (Question $question): bool => $question->proposal->isUnanswered()));
+    }
+
+    public function testAValueAskedAgainAndAnsweredWithoutCertaintyStaysAQuestionAndIsNotWritten(): void
+    {
+        $path = $this->writeFile('tarif.csv', "Référence;Désignation;Famille;Taille;Prix achat;Marque\nHJ-1-S;Casque;CASQUES JET;S;40,50;ACME\n");
+        $deposit = [new DepositInput($path, 'tarif.csv')];
+        $first = $this->analyzer(new ScriptedGateway([ScriptedGateway::structured(FileAnalyzerTest::answer(['grouping' => null, 'defaultCategory' => null])), self::matchesAnswer([]), self::matchesAnswer([])]))->analyse('Unknown supplier', $deposit, $this->locale());
+
+        $again = $this->analyzer(new ScriptedGateway([self::matchesAnswer(self::answersFor(1, 0.5))]))->analyse('Unknown supplier', $deposit, $this->locale());
+
+        $series = (new SeriesRepository())->find((int) $first->seriesId);
+        $families = array_values(array_filter($series->openQuestions(), static fn (Question $question): bool => ProposalKind::Family === $question->proposal->kind));
+
+        self::assertSame(0, $again->appliedWithoutQuestion);
+        self::assertCount(1, $families);
+        self::assertSame(0.5, $families[0]->proposal->certainty, 'asked with what the AI proposes now');
+        self::assertArrayNotHasKey('CASQUES JET', $series->proposedModel['dictionaries']['families']);
     }
 
     public function testAnUnknownSupplierAnalysedAgainStillCountsTheValuesLeftWithoutAMatch(): void

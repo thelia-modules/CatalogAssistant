@@ -64,7 +64,7 @@ final class AnalysisBounds
     /** New values collected in one column of a known file before the rest is left out. */
     public const NEW_VALUES_PER_COLUMN = 2000;
 
-    /** Questions of one series. */
+    /** Places of one series: a category or a value that creates something, or the AI is not sure of, is asked beyond them (see SeriesArranger). */
     public const MAXIMUM_QUESTIONS = 20;
 
     public const ANALYSIS_OUTPUT_TOKENS = 12000;

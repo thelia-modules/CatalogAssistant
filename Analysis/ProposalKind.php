@@ -89,4 +89,12 @@ enum ProposalKind: string
     {
         return \in_array($this, [self::Family, self::AttributeValue, self::Reference], true);
     }
+
+    /**
+     * True when the answer picks a category or a value of the shop, the default category included.
+     */
+    public function choosesInTheShop(): bool
+    {
+        return self::DefaultCategory === $this || $this->isAboutAValue();
+    }
 }

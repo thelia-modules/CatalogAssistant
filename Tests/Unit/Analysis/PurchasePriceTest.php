@@ -246,9 +246,9 @@ final class PurchasePriceTest extends TestCase
 
         self::assertFalse($question->isAcceptableInBlock(0.5), 'never accepted in a block');
 
-        $others = array_map(static fn (int $number): Proposal => new Proposal(ProposalKind::Family, 'FAMILY '.$number, 'Famille', [], ['category' => 'Casques'], [], 0.5, 'Reason', 100 + $number), range(1, 5));
+        $others = array_map(static fn (int $number): Proposal => new Proposal(ProposalKind::Family, 'FAMILY '.$number, 'Famille', [], ['category' => 'Casques'], [], 0.9, 'Reason', 100 + $number), range(1, 5));
 
-        $arranged = (new SeriesArranger())->arrange([...$others, $price], 0);
+        $arranged = (new SeriesArranger())->arrange([...$others, $price], 0.8, 0);
 
         self::assertSame([$price], $arranged['questions'], 'asked even when the series is full');
         self::assertCount(5, $arranged['overflow']);

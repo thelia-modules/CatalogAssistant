@@ -18,7 +18,6 @@ use CatalogAssistant\Absence\AbsentProducts;
 use CatalogAssistant\Absence\FileListRepository;
 use CatalogAssistant\Absence\FileReferenceCollector;
 use CatalogAssistant\Absence\SupplierImports;
-use CatalogAssistant\Analysis\Question;
 use CatalogAssistant\Analysis\SeriesRepository;
 use CatalogAssistant\Analysis\UnmatchedValues;
 use CatalogAssistant\Deposit\Run\ImportRunRepository;
@@ -183,17 +182,17 @@ final readonly class DepositImport
     }
 
     /**
-     * A value the AI gave no usable answer for, or was never asked about to the end, is in no dictionary yet: imported now,
-     * the text of the file would be taken for a category or a value of the shop.
+     * A category or a value whose question is open, however sure the AI is of it, is in no dictionary yet: imported now, the
+     * text of the file would be taken for a category or a value of the shop.
      *
      * @throws DepositRefused
      */
     private function assertNoQuestionWaits(SupplierModelDefinition $model): void
     {
-        $waiting = null === $model->id ? [] : array_filter($this->series->openQuestionsOfModel($model->id), static fn (Question $question): bool => $question->proposal->mustBeAnswered());
+        $waiting = null === $model->id ? [] : $this->series->questionsBlockingImport($model->id);
 
         if ([] !== $waiting) {
-            throw new DepositRefused('%count% value(s) the AI gave no usable answer for wait for yours: answer the questions of this supplier before importing', ['%count%' => (string) \count($waiting)]);
+            throw new DepositRefused('%count% question(s) about a category, a value or a purchase price wait for your answer: answer the questions of this supplier before importing', ['%count%' => (string) \count($waiting)]);
         }
     }
 

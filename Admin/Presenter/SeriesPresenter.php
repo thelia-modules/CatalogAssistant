@@ -127,6 +127,8 @@ final readonly class SeriesPresenter
             ],
             'blockwise' => \count(array_filter($open, static fn (array $question): bool => $question['above_threshold'])),
             'threshold_percent' => (int) round($threshold * 100),
+            // The categories and values that ticking "take the proposed answers" accepts and puts in review
+            'to_review' => \count(array_filter($series->openQuestions(), static fn (Question $question): bool => !$question->proposal->mustBeAnswered() && $question->proposal->kind->choosesInTheShop() && $question->proposal->needsReview($threshold))),
             'fields' => array_map(fn (CatalogField $field): array => ['value' => $field->value, 'label' => $this->fieldLabels->of($field->value)], CatalogField::cases()),
         ];
     }

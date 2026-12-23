@@ -198,7 +198,7 @@
                             {% if progress.applied_without_question is not null %}<span data-testid="catalog-assistant-series-opening-applied">{{ 'I applied %count% proposal(s) without asking.'|trans({'%count%': progress.applied_without_question}, domain) }}</span>{% endif %}
                             {% if progress.total > 0 %}
                                 <span data-testid="catalog-assistant-series-opening-questions">{{ '%count% question(s) are left for you.'|trans({'%count%': progress.total}, domain) }}</span>
-                                {% if progress.creations > 0 %}<span data-testid="catalog-assistant-series-opening-creations">{{ 'The ones that create something in your shop come first.'|trans({}, domain) }}</span>{% endif %}
+                                {% if progress.creations > 0 %}<span data-testid="catalog-assistant-series-opening-creations">{{ 'The ones that create something in your shop come before those I am not sure of.'|trans({}, domain) }}</span>{% endif %}
                             {% else %}
                                 <span>{{ 'This analysis asks no question.'|trans({}, domain) }}</span>
                             {% endif %}
@@ -279,7 +279,7 @@
                             <input type="hidden" name="_token" value="{{ assignToken() }}">
                             <div class="form-check mb-2">
                                 <input class="form-check-input" type="checkbox" id="catalog-assistant-series-unanswered" name="accept_unanswered" value="1" data-testid="catalog-assistant-series-accept-unanswered">
-                                <label class="form-check-label small" for="catalog-assistant-series-unanswered">{{ 'Take the proposed answer of the questions left open; the sheets they touch will be marked "to review".'|trans({}, domain) }}</label>
+                                <label class="form-check-label small" for="catalog-assistant-series-unanswered">{{ 'Take the proposed answer of the questions left open; the sheets touched by a proposal that is not sure or creates something will be marked "to review".'|trans({}, domain) }}{% if to_review > 0 %} <strong data-testid="catalog-assistant-series-unanswered-doubtful">{{ 'Categories or values the assistant is not sure of or would create, accepted this way: %count%.'|trans({'%count%': to_review}, domain) }}</strong>{% endif %}</label>
                             </div>
                             <button type="submit" class="btn btn-primary w-100" data-testid="catalog-assistant-series-finish">{{ 'Finish and save the supplier model'|trans({}, domain) }}</button>
                         </form>

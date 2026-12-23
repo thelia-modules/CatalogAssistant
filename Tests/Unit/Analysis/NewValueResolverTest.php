@@ -331,6 +331,17 @@ final class NewValueResolverTest extends TestCase
         self::assertStringContainsString('"target" is never null nor empty: always a path of 1 to 8 levels', $gateway->requests[0]->system);
     }
 
+    public function testTheAiIsAskedForANewCategoryRatherThanAnUnrelatedOneAndToldWhatASureOneMeans(): void
+    {
+        $gateway = new ScriptedGateway([self::matchesAnswer([['id' => 1, 'target' => 'Casques > Jet', 'alternatives' => [], 'certainty' => 0.5, 'reason' => 'Jet']])]);
+
+        $this->resolver($gateway)->resolve($this->acme(), $this->deposit([...$this->knownLines(), 'X-1-M;A;ALPHA;M;80,00']), $this->index(), 'fr_FR');
+
+        self::assertStringContainsString('give the path of a new category rather than forcing an unrelated one', $gateway->requests[0]->system);
+        self::assertStringContainsString('a high one on a category of the shop means that this product is sold in that department', $gateway->requests[0]->system);
+        self::assertStringContainsString('on the path of a new category that no category of the shop fits and that this new department is the right one', $gateway->requests[0]->system);
+    }
+
     public function testTheBudgetStillStopsTheAnalysisAfterARefusedAnswer(): void
     {
         $lines = [...$this->knownLines(), 'X-1-M;A;ALPHA;M;80,00'];

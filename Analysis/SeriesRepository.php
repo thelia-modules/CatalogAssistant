@@ -109,8 +109,10 @@ final readonly class SeriesRepository
         $this->forgetPooledSeries();
     }
 
-    public function __construct(private SupplierModelRepository $models = new SupplierModelRepository())
-    {
+    public function __construct(
+        private SupplierModelRepository $models = new SupplierModelRepository(),
+        private SeriesArranger $arranger = new SeriesArranger(),
+    ) {
     }
 
     /**
@@ -127,6 +129,20 @@ final readonly class SeriesRepository
         }
 
         return $questions;
+    }
+
+    /**
+     * The open questions of a supplier that hold back its import: a column that looks like a purchase price and has no
+     * answer, and a category or a value of an attribute, which is in no dictionary until it is answered.
+     *
+     * @return list<Question>
+     */
+    public function questionsBlockingImport(int $supplierModelId): array
+    {
+        return array_values(array_filter(
+            $this->openQuestionsOfModel($supplierModelId),
+            static fn (Question $question): bool => $question->proposal->mustBeAnswered() || $question->proposal->kind->choosesInTheShop(),
+        ));
     }
 
     /**
@@ -194,6 +210,9 @@ final readonly class SeriesRepository
         }
 
         $questions = $this->stillAsked($row, $questions);
+        // Read in the order of SeriesArranger, whenever each question was added. The sort keeps the stored order of equals.
+        $threshold = $this->modelOf($row)?->certaintyThreshold ?? 0.8;
+        usort($questions, fn (Question $left, Question $right): int => $this->arranger->compare($left->proposal, $right->proposal, $threshold));
 
         return new Series(
             $row->getId(),
@@ -267,8 +286,8 @@ final readonly class SeriesRepository
     }
 
     /**
-     * An open question about a value is no longer asked once its column was corrected into another field. One the AI gave
-     * no usable answer for is not asked either once the value is known, or its column no longer read. It stays stored, and
+     * An open question about a value is no longer asked once its column was corrected into another field, one about a
+     * reference once a column is read as the category. One the AI gave no usable answer for is not asked either once the value is known, or its column no longer read. It stays stored, and
      * comes back if the column is read that way again.
      *
      * @param list<Question> $questions
@@ -301,7 +320,7 @@ final readonly class SeriesRepository
 
             return $proposal->isUnanswered()
                 ? $model->awaits($proposal->kind->value, $proposal->column, $proposal->subject, $proposal->details['attribute'] ?? null, $openColumns)
-                : !$model->readsAsAnotherField($proposal->kind->value, $proposal->column, $proposal->details['attribute'] ?? null);
+                : !$proposal->isOvertakenBy($model);
         }));
     }
 

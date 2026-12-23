@@ -48,7 +48,27 @@ final readonly class SeriesService
      */
     public function answer(int $questionId, array $answer): void
     {
-        $this->answerUnderLock($questionId, static fn (): array => $answer);
+        $question = $this->series->findQuestion($questionId) ?? throw new \InvalidArgumentException('This question does not exist.');
+        $asked = $this->openSeries($question->seriesId);
+
+        $this->transactional(function () use ($asked, $questionId, $answer): void {
+            // What an analysis or another answer wrote meanwhile is read under the lock, never written over
+            $this->lock($asked);
+            $series = $this->openSeries($asked->id);
+            $question = $this->series->findQuestion($questionId) ?? throw new \InvalidArgumentException('This question does not exist.');
+
+            if (!$question->isOpen()) {
+                throw new \LogicException('This question is already answered.');
+            }
+
+            if (!\in_array($question->id, array_column($series->questions, 'id'), true)) {
+                throw new \LogicException('This question is no longer asked.');
+            }
+
+            $this->store($series, $this->applier->apply($this->modelOf($series), $question->proposal, $answer));
+            $this->series->markAnswered($question->id, $answer);
+            $this->askAgainTheColumnsWithoutPrice($series, $question, $answer);
+        });
     }
 
     /**
@@ -217,13 +237,16 @@ final readonly class SeriesService
             return $after;
         }
 
+        // The order the series lists its questions in, which is the one they are answered in: not their stored position
         $positions = [];
 
-        foreach ($series->questions as $other) {
+        foreach ($series->questions as $rank => $other) {
             if (ProposalKind::Column === $other->proposal->kind && null !== $other->proposal->column) {
-                $positions[$other->proposal->column] = min($positions[$other->proposal->column] ?? $other->position, $other->position);
+                $positions[$other->proposal->column] ??= $rank;
             }
         }
+
+        $own = (int) array_search($question->id, array_column($series->questions, 'id'), true);
 
         $others = $columns;
         unset($others[$header]);
@@ -239,7 +262,7 @@ final readonly class SeriesService
         $inserted = false;
 
         foreach ($others as $name => $target) {
-            if (!$inserted && isset($answered[$name]) && $positions[$name] > $question->position) {
+            if (!$inserted && isset($answered[$name]) && $positions[$name] > $own) {
                 $placed[$header] = $columns[$header];
                 $inserted = true;
             }
@@ -255,31 +278,57 @@ final readonly class SeriesService
     }
 
     /**
-     * Answers with the proposed answer every open question whose certainty reaches the threshold of the model.
+     * Answers with the proposed answer every open question whose certainty reaches the threshold of the model, all of them
+     * or none: the series is read once under the lock and the model written once. A question that an earlier answer of the
+     * block leaves with nothing to ask (its column read another way) is left as it is.
      *
      * @return int the number of questions answered
+     *
+     * @throws InvalidAnswer
      */
     public function acceptAllAboveThreshold(int $seriesId): int
     {
-        $series = $this->openSeries($seriesId);
-        $threshold = $this->modelOf($series)->certaintyThreshold;
-        $accepted = 0;
+        $asked = $this->openSeries($seriesId);
 
-        foreach ($series->openQuestions() as $question) {
-            // Looked at again under the lock: the question may have been answered, or proposed something else, meanwhile
-            $proposed = static fn (Question $current): ?array => $current->isOpen() && $current->isAcceptableInBlock($threshold) ? $current->proposal->answer : null;
+        return $this->transactional(function () use ($asked): int {
+            $this->lock($asked);
+            $series = $this->openSeries($asked->id);
+            $model = $this->modelOf($series);
+            $threshold = $model->certaintyThreshold;
+            $accepted = [];
 
-            if ($question->isAcceptableInBlock($threshold) && $this->answerUnderLock($question->id, $proposed)) {
-                ++$accepted;
+            foreach ($series->openQuestions() as $question) {
+                if (!$question->isAcceptableInBlock($threshold) || $question->proposal->isOvertakenBy($model)) {
+                    continue;
+                }
+
+                $model = $this->applier->apply($model, $question->proposal, $question->proposal->answer);
+                $accepted[] = $question;
             }
-        }
 
-        return $accepted;
+            if ([] === $accepted) {
+                return 0;
+            }
+
+            foreach ($accepted as $question) {
+                $this->series->markAnswered($question->id, $question->proposal->answer);
+            }
+
+            // A purchase price is listed before the rules: its column is already answered when its coefficient is refused
+            foreach ($accepted as $question) {
+                $this->askAgainTheColumnsWithoutPrice($series, $question, $question->proposal->answer);
+            }
+
+            $this->store($series, $model);
+
+            return \count($accepted);
+        });
     }
 
     /**
      * Closes the series. With $acceptUnanswered, a question still open takes its proposed answer, and a proposal under the
-     * threshold of the model puts the sheets it touches in review at the next imports. A column that looks like a purchase
+     * threshold of the model, or that creates something in the shop, puts the sheets it touches in review at the next
+     * imports. A column that looks like a purchase
      * price is the exception: the series stays open until the merchant has answered its question, and until the final
      * model gives the column a coefficient or the answer that it is a selling price.
      *
@@ -310,7 +359,7 @@ final readonly class SeriesService
                 $model = $this->applier->apply($model, $question->proposal, $question->proposal->answer);
                 $this->series->markAnswered($question->id, $question->proposal->answer);
 
-                if ($question->proposal->certainty < $model->certaintyThreshold) {
+                if ($question->proposal->needsReview($model->certaintyThreshold)) {
                     [$model, $mark] = $this->planner->plan($model, $question->proposal);
 
                     if (null !== $mark) {
@@ -398,41 +447,6 @@ final readonly class SeriesService
         if ([] !== $open && !$acceptUnanswered) {
             throw new OpenQuestionsRemain(\count($open));
         }
-    }
-
-    /**
-     * @param \Closure(Question): ?array<string, mixed> $answerOf the answer to give to the question as it is now, null to leave it
-     */
-    private function answerUnderLock(int $questionId, \Closure $answerOf): bool
-    {
-        $question = $this->series->findQuestion($questionId) ?? throw new \InvalidArgumentException('This question does not exist.');
-        $asked = $this->openSeries($question->seriesId);
-
-        return $this->transactional(function () use ($asked, $questionId, $answerOf): bool {
-            // What an analysis or another answer wrote meanwhile is read under the lock, never written over
-            $this->lock($asked);
-            $series = $this->openSeries($asked->id);
-            $question = $this->series->findQuestion($questionId) ?? throw new \InvalidArgumentException('This question does not exist.');
-            $answer = $answerOf($question);
-
-            if (null === $answer) {
-                return false;
-            }
-
-            if (!$question->isOpen()) {
-                throw new \LogicException('This question is already answered.');
-            }
-
-            if (!\in_array($question->id, array_column($series->questions, 'id'), true)) {
-                throw new \LogicException('This question is no longer asked.');
-            }
-
-            $this->store($series, $this->applier->apply($this->modelOf($series), $question->proposal, $answer));
-            $this->series->markAnswered($question->id, $answer);
-            $this->askAgainTheColumnsWithoutPrice($series, $question, $answer);
-
-            return true;
-        });
     }
 
     private function lock(Series $series): void

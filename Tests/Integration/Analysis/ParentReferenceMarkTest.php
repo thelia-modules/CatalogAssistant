@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace CatalogAssistant\Tests\Integration\Analysis;
 
 use CatalogAssistant\Analysis\ReviewMarkRepository;
+use CatalogAssistant\Analysis\SeriesRepository;
 use CatalogAssistant\Sheet\SheetStateRepository;
 use CatalogAssistant\Sheet\SheetStatus;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
@@ -67,14 +68,20 @@ final class ParentReferenceMarkTest extends IntegrationTestCase
         return ['REF' => \sprintf('R-%02d-M', $number), 'Désignation' => \sprintf('Product %02d', $number), 'Famille' => 'X', 'Taille' => 'M', 'Prix' => '10,00'];
     }
 
-    public function testASheetWhoseCategoryWasPassedWithoutAnAnswerAndWithAnUncertainMatchIsToReviewEvenWhenTheReferenceIsComputed(): void
+    public function testASheetWhoseNewCategoryWasPassedWithoutAnAnswerIsToReviewEvenWhenTheReferenceIsComputed(): void
     {
         $lines = array_map(static fn (int $number): string => \sprintf('R-%02d-M;Product %02d;X;M;10,00', $number, $number), range(1, 25));
-        $matches = array_map(static fn (int $id): array => ['id' => $id, 'target' => 'Casques zz > Jet zz', 'alternatives' => [], 'certainty' => 0.5, 'reason' => 'Looks like helmets'], range(1, 25));
+        $matches = array_map(static fn (int $id): array => ['id' => $id, 'target' => 'Casques zz > Trial zz', 'alternatives' => [], 'certainty' => 0.9, 'reason' => 'Looks like helmets'], range(1, 25));
 
         $outcome = $this->analyzer(new ScriptedGateway([self::matchesAnswer($matches)]))->analyse('Whatever', $this->deposit($lines), $this->locale());
 
-        self::assertSame(5, $outcome->appliedWithoutQuestion);
+        $service = $this->seriesService();
+
+        foreach (\array_slice((new SeriesRepository())->find((int) $outcome->seriesId)->openQuestions(), 0, 20) as $question) {
+            $service->answer($question->id, ['category' => 'Casques zz > Trial zz']);
+        }
+
+        $service->finish((int) $outcome->seriesId, true);
 
         $marks = (new ReviewMarkRepository())->forModel((int) $this->model->id);
 
@@ -91,6 +98,6 @@ final class ParentReferenceMarkTest extends IntegrationTestCase
 
         self::assertSame(SheetStatus::ToReview, $sheets->statusOf($overflowing), 'the product of the 25th reference was passed without an answer');
         self::assertSame('Looks like helmets', array_values($sheets->reasonsOf($overflowing))[0]);
-        self::assertSame(SheetStatus::Imported, $sheets->statusOf($asked), 'the first 20 were asked: no mark');
+        self::assertSame(SheetStatus::Imported, $sheets->statusOf($asked), 'the first 20 were answered: no mark');
     }
 }
