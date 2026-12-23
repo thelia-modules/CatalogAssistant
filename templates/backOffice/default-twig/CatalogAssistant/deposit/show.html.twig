@@ -172,6 +172,9 @@
                         {% else %}
                             <p data-testid="catalog-assistant-deposit-model-ready">{{ 'The supplier model is ready: nothing to ask.'|trans({}, domain) }}</p>
                         {% endif %}
+                        {% if analysis.beyond_bounds > 0 %}
+                            <div class="alert alert-warning" data-testid="catalog-assistant-deposit-beyond-bounds">{{ '%count% value(s) or product(s) are beyond the limits of one analysis and were not looked at. The import takes them as the files write them: a category or a value the shop does not hold is created, and a product goes to the default category, if any.'|trans({'%count%': analysis.beyond_bounds}, domain) }}</div>
+                        {% endif %}
                         <p class="small text-muted mb-0" data-testid="catalog-assistant-deposit-cost">
                             {{ 'Cost of the analysis'|trans({}, domain) }} : <span data-testid="catalog-assistant-deposit-cost-value">{{ analysis.cost|catalog_assistant_cost }}</span> ·
                             {{ 'AI calls'|trans({}, domain) }} : <span data-testid="catalog-assistant-deposit-requests-value">{{ analysis.requests }}</span>
@@ -180,6 +183,26 @@
                 {% endif %}
             {% endif %}
 
+            {% if waiting_values > 0 %}
+                <div class="alert alert-warning mt-2" data-testid="catalog-assistant-deposit-unmatched-values">
+                    {% if model %}
+                        {{ '%count% value(s) were left without a match: the files that hold them are not imported. A new analysis asks the AI about them, and this call is billed. You can also answer for them yourself, without any AI call.'|trans({'%count%': waiting_values}, domain) }}
+                        {% if can_create %}
+                            <form method="post" action="{{ path('catalogassistant.deposit.answer_myself', {id: deposit.id}) }}" class="mt-2" data-testid="catalog-assistant-deposit-answer-myself-form">
+                                <input type="hidden" name="_token" value="{{ assignToken() }}">
+                                <button type="submit" class="btn btn-outline-primary" data-testid="catalog-assistant-deposit-answer-myself">{{ 'Answer myself'|trans({}, domain) }}</button>
+                            </form>
+                        {% endif %}
+                    {% else %}
+                        {{ '%count% value(s) were left without a match: answer the questions and finish them first. They are then matched by a new analysis, or answered by you.'|trans({'%count%': waiting_values}, domain) }}
+                    {% endif %}
+                </div>
+            {% endif %}
+            {% if can_create and asked_again > 0 %}
+                <p class="small text-body-secondary mt-2 mb-0" data-testid="catalog-assistant-deposit-asked-again">{{ 'A new analysis asks the AI again about the %count% value(s) it gave no usable answer for: this call is billed.'|trans({'%count%': asked_again}, domain) }}
+                    {% if waiting_series %}<a href="{{ path('catalogassistant.series.show', {id: waiting_series}) }}" data-testid="catalog-assistant-deposit-waiting-series">{{ 'Answer the questions'|trans({}, domain) }}</a>{% endif %}
+                </p>
+            {% endif %}
             {% if can_create and (analysis is null or analysis.status in ['done', 'failed'] or (analysis.status == 'running' and analysis.stale)) %}
                 {% if analysis is not null and analysis.status == 'failed' and analysis.retry_later %}
                     <form method="post" action="{{ path('catalogassistant.deposit.analyse', {id: deposit.id}) }}" class="mt-2" data-testid="catalog-assistant-deposit-resume-form">
@@ -276,7 +299,9 @@
                         <a class="ms-2" href="{{ path('csvimporter.job', {id: import_job.id}) }}" data-testid="catalog-assistant-deposit-import-link">{{ 'Report of the import'|trans({}, domain) }}</a>
                     </p>
                 {% endif %}
-                {% if import_job and import_job.status == 'done' and not import_job.writes %}
+                {% set taken = absence and absence.outcome and (absence.outcome.withdrawn > 0 or absence.outcome.returned > 0) %}
+                {{ include('CatalogAssistant/deposit/_absence_outcome.html.twig') }}
+                {% if import_job and import_job.status == 'done' and not import_job.writes and not taken %}
                     <p class="alert alert-warning mb-0" data-testid="catalog-assistant-deposit-import-empty">{{ 'No product was written (rows refused: %failed%, rows unchanged: %unchanged%).'|trans({'%failed%': import_job.failed, '%unchanged%': import_job.unchanged}, domain) }}</p>
                 {% elseif import_job and import_job.status == 'done' %}
                     <p class="mb-0" data-testid="catalog-assistant-deposit-next">
@@ -286,11 +311,14 @@
                 {% elseif preparing %}
                     <p class="text-muted mb-0" data-testid="catalog-assistant-deposit-import-preparing">{{ 'The import is offered once a simulation is done.'|trans({}, domain) }}</p>
                 {% elseif can_update and import_open %}
-                    {% if simulation and simulation.finished and not simulation.writes %}
+                    {% set offers_withdrawal = absence and absence.offer and can_publish %}
+                    {% set changes_products = offers_withdrawal or (absence and absence.returning > 0) %}
+                    {% if simulation and simulation.finished and not simulation.writes and not changes_products %}
                         <p class="alert alert-warning mb-0" data-testid="catalog-assistant-deposit-import-nothing">{{ 'This simulation creates and updates nothing (rows refused: %failed%, rows unchanged: %unchanged%). There is nothing to import.'|trans({'%failed%': simulation.failed, '%unchanged%': simulation.unchanged}, domain) }}</p>
                     {% elseif simulation and simulation.finished %}
                         <form method="post" action="{{ path('catalogassistant.deposit.import', {id: deposit.id}) }}" data-testid="catalog-assistant-deposit-import-form">
                             <input type="hidden" name="_token" value="{{ assignToken() }}">
+                            {{ include('CatalogAssistant/deposit/_absence.html.twig') }}
                             <div class="form-check mb-2">
                                 <input class="form-check-input" type="checkbox" id="catalog-assistant-deposit-confirm" name="confirm" value="1" data-testid="catalog-assistant-deposit-confirm">
                                 <label class="form-check-label" for="catalog-assistant-deposit-confirm">{{ 'I have read the simulation: create and update the products of the catalog.'|trans({}, domain) }}</label>

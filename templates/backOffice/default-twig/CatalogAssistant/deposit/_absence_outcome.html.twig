@@ -1,0 +1,42 @@
+{% if absence %}
+    {% if absence.outcome and (absence.outcome.withdrawn > 0 or absence.outcome.returned > 0) %}
+        <p class="alert alert-info" data-testid="catalog-assistant-deposit-withdrawal-outcome">{{ 'Products taken offline because the files no longer hold them: %withdrawn%. Withdrawn products back in the files, offline and to review: %returned%.'|trans({'%withdrawn%': absence.outcome.withdrawn, '%returned%': absence.outcome.returned}, domain) }}</p>
+    {% endif %}
+    {% if absence.refused %}
+        <div class="alert alert-warning" data-testid="catalog-assistant-deposit-withdrawal-refused">{{ 'More products are absent from the files than the number shown when the import was asked: no further product was taken offline. Make a new deposit of these files, simulate it again, then import with the box ticked.'|trans({}, domain) }}</div>
+    {% endif %}
+    {% if absence.not_applied %}
+        <div class="alert alert-warning" data-testid="catalog-assistant-deposit-withdrawal-pending">
+            {% if absence.not_applied == 'superseded' %}
+                {% if absence.withdraw_asked %}
+                    {{ 'A later import of this supplier exists: the list of absent products of this one is out of date. Run a new import.'|trans({}, domain) }}
+                {% else %}
+                    {{ 'A later import of this supplier exists: what follows this one can no longer be run. Run a new import.'|trans({}, domain) }}
+                {% endif %}
+            {% elseif absence.not_applied == 'expired' %}
+                {% if absence.withdraw_asked %}
+                    {{ 'The import ended more than 24 hours ago, or its end is not recorded: the products absent from the files can no longer be taken offline. Make a new deposit of the files and simulate it.'|trans({}, domain) }}
+                {% else %}
+                    {{ 'The import ended more than 24 hours ago, or its end is not recorded: what follows it can no longer be run. Make a new deposit of the files and simulate it.'|trans({}, domain) }}
+                {% endif %}
+            {% elseif absence.not_applied == 'impossible' %}
+                {{ 'What the files of this import held was not kept: run a new import.'|trans({}, domain) }}
+            {% else %}
+                {% if absence.withdraw_asked %}
+                    <p class="mb-2">{{ 'The products absent from the files have not been taken offline. If the import has just ended, reload this page in a moment; otherwise relaunch it, and the log of the shop says why if it fails again.'|trans({}, domain) }}</p>
+                {% else %}
+                    <p class="mb-2">{{ 'What follows this import has not run: a withdrawn product these files hold again is still listed as withdrawn. If the import has just ended, reload this page in a moment; otherwise relaunch it: nothing is taken offline.'|trans({}, domain) }}</p>
+                {% endif %}
+                {% if can_update and (can_publish or not absence.withdraw_asked) %}
+                    <form method="post" action="{{ path('catalogassistant.deposit.withdraw_absent', {id: deposit.id}) }}" data-testid="catalog-assistant-deposit-withdraw-retry-form">
+                        <input type="hidden" name="_token" value="{{ assignToken() }}">
+                        <button type="submit" class="btn btn-warning btn-sm" data-testid="catalog-assistant-deposit-withdraw-retry">{{ (absence.withdraw_asked ? 'Relaunch taking them offline' : 'Relaunch what follows the import')|trans({}, domain) }}</button>
+                    </form>
+                {% endif %}
+            {% endif %}
+        </div>
+    {% endif %}
+    {% if absence.withdrawn_total > 0 %}
+        <p class="mb-2"><a href="{{ path('catalogassistant.withdrawn', {id: model.id}) }}" data-testid="catalog-assistant-deposit-withdrawn-link">{{ 'Withdrawn products (%count%)'|trans({'%count%': absence.withdrawn_total}, domain) }}</a></p>
+    {% endif %}
+{% endif %}

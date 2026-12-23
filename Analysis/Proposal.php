@@ -23,6 +23,12 @@ use Symfony\Component\DependencyInjection\Attribute\Exclude;
 #[Exclude]
 final readonly class Proposal
 {
+    /** Key of the details of a value the AI gave no usable answer for: nothing is proposed for it */
+    public const UNANSWERED = 'unanswered';
+
+    /** The reason of such a proposal, a key of the translation catalog */
+    public const UNANSWERED_REASON = 'The AI gave no usable answer for this value.';
+
     /** Key of the details of a column proposed as a price that looks like the purchase price of the supplier */
     public const PURCHASE_PRICE = 'purchasePrice';
 
@@ -70,6 +76,14 @@ final readonly class Proposal
     }
 
     /**
+     * True for a value the AI gave no usable answer for.
+     */
+    public function isUnanswered(): bool
+    {
+        return true === ($this->details[self::UNANSWERED] ?? false);
+    }
+
+    /**
      * True when the merchant must answer the question himself: it is never accepted in a block, never applied with its
      * proposed answer, whatever its certainty. A purchase price imported as the selling price sells at a loss. A column
      * that a proposed coefficient covers is asked like the others, until the merchant refuses that coefficient: the
@@ -77,7 +91,7 @@ final readonly class Proposal
      */
     public function mustBeAnswered(): bool
     {
-        return $this->isPurchasePrice() && true !== ($this->details[self::PRICED_BY_RULE] ?? false);
+        return $this->isUnanswered() || ($this->isPurchasePrice() && true !== ($this->details[self::PRICED_BY_RULE] ?? false));
     }
 
     /**
@@ -90,7 +104,7 @@ final readonly class Proposal
 
     public function label(): string
     {
-        return $this->kind->template($this->creates);
+        return $this->isUnanswered() ? $this->kind->unansweredTemplate() : $this->kind->template($this->creates);
     }
 
     /**

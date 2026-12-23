@@ -14,6 +14,16 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Tests\Integration\Deposit;
 
+use CatalogAssistant\Absence\AbsentProducts;
+use CatalogAssistant\Absence\FileListRepository;
+use CatalogAssistant\Absence\FileReferenceCollector;
+use CatalogAssistant\Absence\SupplierImports;
+use CatalogAssistant\Ai\StructuredCaller;
+use CatalogAssistant\Analysis\AnswerApplier;
+use CatalogAssistant\Analysis\NewValueResolver;
+use CatalogAssistant\Analysis\ProfileRows;
+use CatalogAssistant\Analysis\UnmatchedValues;
+use CatalogAssistant\Analysis\ValueMatcher;
 use CatalogAssistant\Deposit\DepositImport;
 use CatalogAssistant\Deposit\DepositRefused;
 use CatalogAssistant\Deposit\DepositRepository;
@@ -30,8 +40,10 @@ use CatalogAssistant\Merge\WorkFileStore;
 use CatalogAssistant\Merge\WorkSourceOpener;
 use CatalogAssistant\Merge\WorkTable;
 use CatalogAssistant\Profile\ProfileGenerator;
+use CatalogAssistant\Referential\ShopReferential;
 use CatalogAssistant\Supplier\InvalidSupplierModel;
 use CatalogAssistant\Supplier\SupplierModelRepository;
+use CatalogAssistant\Tests\Ai\ScriptedGateway;
 use CatalogAssistant\Tests\Integration\RecordingJobStarter;
 use CatalogAssistant\Tests\Integration\Writing\RecordingBus;
 use CsvImporter\Admin\ImageArchiveExtractor;
@@ -68,7 +80,22 @@ trait PreparesImports
                 new UploadStore($this->projectDirectory(), new ImageArchiveExtractor()),
             ),
             new ImportJobRepository(),
+            new FileReferenceCollector(new FileListRepository(), $opener ?? new ReaderFactoryWorkSourceOpener(new ReaderFactory()), new ReaderFactory(), new RuleSetFactory(new NumberParser())),
+            new FileListRepository(),
+            new AbsentProducts(),
+            new SupplierImports($models),
+            unmatched: new UnmatchedValues($this->silentResolver($opener ?? new ReaderFactoryWorkSourceOpener(new ReaderFactory())), new ShopReferential()),
         );
+    }
+
+    /**
+     * The resolver as the import uses it: it reads the files, it asks the AI nothing.
+     */
+    private function silentResolver(WorkSourceOpener $opener): NewValueResolver
+    {
+        $rules = new RuleSetFactory(new NumberParser());
+
+        return new NewValueResolver($opener, $rules, new ValueMatcher(new StructuredCaller(new ScriptedGateway([]))), new AnswerApplier(), new ProfileRows($opener, $rules), new ProfileGenerator(new MappingValidator(), $rules));
     }
 
     protected function launcher(?RecordingBus $bus = null): DepositImportLauncher
@@ -86,11 +113,11 @@ trait PreparesImports
      *
      * @return array{job: CsvImporterJob, started: bool}
      */
-    protected function prepare(bool $dryRun, int $depositId, ?int $adminId, ?RecordingJobStarter $starter = null): array
+    protected function prepare(bool $dryRun, int $depositId, ?int $adminId, ?RecordingJobStarter $starter = null, bool $withdrawAbsent = false): array
     {
         $starter ??= new RecordingJobStarter();
         $bus = new RecordingBus();
-        $asked = $dryRun ? $this->launcher($bus)->simulate($depositId, $adminId) : $this->launcher($bus)->import($depositId, $adminId);
+        $asked = $dryRun ? $this->launcher($bus)->simulate($depositId, $adminId) : $this->launcher($bus)->import($depositId, $adminId, $withdrawAbsent, $withdrawAbsent ? $this->announcedAbsent($depositId) : null);
         $message = $bus->messages[0];
         \assert($message instanceof RunDepositImport);
         $this->runner($starter)->run($message->runId);
@@ -102,5 +129,16 @@ trait PreparesImports
         }
 
         return ['job' => $starter->started[array_key_last($starter->started)], 'started' => $progress->jobStarted];
+    }
+
+    /**
+     * The number of absent products the page of the deposit shows before the import.
+     */
+    protected function announcedAbsent(int $depositId): int
+    {
+        $deposit = (new DepositRepository())->find($depositId);
+        $list = null === $deposit ? null : (new FileListRepository())->shownBy($deposit);
+
+        return null === $list ? 0 : (new AbsentProducts())->count($list->id, (int) $deposit->supplierModelId);
     }
 }

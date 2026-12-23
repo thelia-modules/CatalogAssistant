@@ -27,6 +27,7 @@ use CatalogAssistant\Analysis\RevisionRefused;
 use CatalogAssistant\Analysis\Series;
 use CatalogAssistant\Analysis\SeriesRepository;
 use CatalogAssistant\Analysis\SeriesService;
+use CatalogAssistant\Analysis\ValuesUnanswered;
 use CatalogAssistant\Deposit\SeriesDeposits;
 use CatalogAssistant\Profile\PurchasePrice;
 use CatalogAssistant\Supplier\InvalidSupplierModel;
@@ -191,6 +192,8 @@ final readonly class SeriesController
 
         try {
             $model = $this->service->finish($id, '1' === $request->request->get('accept_unanswered'));
+        } catch (ValuesUnanswered $waiting) {
+            return $this->toTheThread($this->feedback->back($request, 'catalogassistant.series.show', ['id' => $id], '%count% value(s) the AI gave no usable answer for wait for yours', ['%count%' => $waiting->values]));
         } catch (PurchasePriceUnanswered $priced) {
             return $this->toTheThread($this->feedback->back($request, 'catalogassistant.series.show', ['id' => $id], '%count% column(s) that look like a purchase price have no answer: the proposed answers never answer them', ['%count%' => $priced->columns]));
         } catch (OpenQuestionsRemain $remaining) {

@@ -15,6 +15,8 @@ declare(strict_types=1);
 namespace CatalogAssistant\Tests\Integration\Writing;
 
 use CatalogAssistant\Ai\AiCallFailed;
+use CatalogAssistant\Ai\MonthlyCeiling;
+use CatalogAssistant\CatalogAssistant;
 use CatalogAssistant\Fingerprint\FingerprintRepository;
 use CatalogAssistant\Listener\ManualEditGuard;
 use CatalogAssistant\Model\FingerprintQuery;
@@ -25,6 +27,7 @@ use CatalogAssistant\Sheet\SheetStateRepository;
 use CatalogAssistant\Sheet\SheetStatus;
 use CatalogAssistant\Supplier\WritingMode;
 use CatalogAssistant\Tests\Ai\ScriptedGateway;
+use CatalogAssistant\Tests\Ai\SpendingGateway;
 use CatalogAssistant\Writing\ProductTextWriter;
 use CatalogAssistant\Writing\RunWriting;
 use CatalogAssistant\Writing\SheetAuthor;
@@ -106,6 +109,22 @@ final class WritingRunTest extends IntegrationTestCase
         return array_map(static fn (AiRequest $request): string => $request->usageId, $requests);
     }
 
+    public function testASheetWithdrawnAfterTheLaunchIsNotWritten(): void
+    {
+        $model = $this->supplierModel();
+        $ids = $this->importFiveSheets();
+        $launcher = $this->launcher(new RecordingBus());
+        $runId = $launcher->launch($model->id)->progress->runId;
+        (new SheetStateRepository())->set($ids['B'], SheetStatus::Withdrawn, null, $model->id);
+        $gateway = new ScriptedGateway([$this->answer([$ids['A']]), $this->answer([$ids['C'], $ids['D']]), $this->answer([$ids['E']])]);
+
+        $this->runner($gateway)->run($runId);
+
+        self::assertSame('Source B', $this->titleOf($ids['B']));
+        self::assertSame(['sheet '.$ids['A'], 'sheet '.$ids['C'], 'sheet '.$ids['D'], 'sheet '.$ids['E']], array_merge(...array_map($this->referencesOf(...), $gateway->requests)));
+        self::assertSame(0, $launcher->progress($runId)->pending);
+    }
+
     public function testAHaltAtTheCapPausesTheRunAndTheResumeWritesOnlyTheSheetsThatWait(): void
     {
         $model = $this->supplierModel();
@@ -171,6 +190,38 @@ final class WritingRunTest extends IntegrationTestCase
 
         self::assertSame(SheetStatus::Imported, $states->statusOf($a));
         self::assertSame([], $states->reasonsOf($a));
+    }
+
+    public function testTheMonthlyCeilingOfTheModulePausesTheRunAndRaisingItLetsTheResumeFinish(): void
+    {
+        $model = $this->supplierModel();
+        $ids = $this->importFiveSheets();
+        $launcher = $this->launcher(new RecordingBus());
+        $runId = $launcher->launch($model->id)->progress->runId;
+        SpendingGateway::spend('1.9995');
+        $script = new ScriptedGateway([
+            $this->answer([$ids['A'], $ids['B']]),
+            $this->answer([$ids['C'], $ids['D']]),
+            $this->answer([$ids['E']]),
+        ]);
+        $runner = $this->runner(new SpendingGateway($script), ceiling: new MonthlyCeiling());
+
+        $runner->run($runId);
+
+        $paused = $launcher->progress($runId);
+        self::assertSame(WritingStatus::Paused, $paused->status);
+        self::assertSame(AiCallFailed::monthlyCeilingReached()->getMessage(), $paused->message);
+        self::assertSame([2, 3, 0], [$paused->written, $paused->pending, $paused->toReview]);
+        self::assertCount(1, $script->requests);
+        self::assertSame('Written title '.$ids['A'], $this->titleOf($ids['A']));
+
+        CatalogAssistant::setConfigValue('ai_monthly_ceiling', '5');
+        self::assertTrue($launcher->resume($runId));
+        $runner->run($runId);
+
+        self::assertSame(WritingStatus::Done, $launcher->progress($runId)->status);
+        self::assertCount(3, $script->requests);
+        self::assertSame('Written title '.$ids['E'], $this->titleOf($ids['E']));
     }
 
     public function testATickedLanguageAddsTranslationRequestsAndTheSheetsAreReadableInIt(): void

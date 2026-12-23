@@ -20,14 +20,16 @@ use Symfony\Component\DependencyInjection\Attribute\Exclude;
 /**
  * What the new values of a file became: the model with the matches the AI was sure about written in its
  * dictionaries, and the proposals that need the merchant. Nothing is saved. What a bound left out is counted, for a next
- * run: deferredReferences for products, deferredValues for the distinct values of a column beyond the bound of a column.
+ * run: deferredReferences for products, deferredValues for the distinct values of a column beyond the bound of a column. The
+ * values left when the run stopped early are counted there too.
  */
 #[Exclude]
 final readonly class ValueResolution
 {
     /**
-     * @param list<Proposal> $proposals the matches that need the merchant
-     * @param list<Proposal> $applied   the matches written in the dictionaries without a question
+     * @param list<Proposal>                                                                $proposals the matches that need the merchant
+     * @param list<Proposal>                                                                $applied   the matches written in the dictionaries without a question
+     * @param list<array{kind: string, column: ?string, value: string, attribute: ?string}> $left      the values the run stopped before matching
      */
     public function __construct(
         public SupplierModelDefinition $model,
@@ -37,6 +39,7 @@ final readonly class ValueResolution
         public int $deferredReferences = 0,
         public array $applied = [],
         public int $deferredValues = 0,
+        public array $left = [],
     ) {
     }
 }

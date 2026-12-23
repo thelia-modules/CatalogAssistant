@@ -22,11 +22,13 @@ use CatalogAssistant\Analysis\Question;
 use CatalogAssistant\Analysis\Run\AnalysisLauncher;
 use CatalogAssistant\Analysis\Series;
 use CatalogAssistant\Analysis\SeriesRepository;
+use CatalogAssistant\Analysis\ShopIndex;
 use CatalogAssistant\Deposit\Deposit;
 use CatalogAssistant\Deposit\SeriesDeposits;
 use CatalogAssistant\Profile\PurchasePrice;
 use CatalogAssistant\Profile\WeightUnit;
 use CatalogAssistant\Recognition\SupplierRecognizer;
+use CatalogAssistant\Referential\ShopReferential;
 use CatalogAssistant\Supplier\InvalidSupplierModel;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
 use CatalogAssistant\Supplier\SupplierModelRepository;
@@ -55,6 +57,11 @@ final readonly class SeriesPresenter
 
     private const OTHER_BUTTONS = 4;
 
+    /**
+     * The questions announced after the one asked: a series may hold thousands.
+     */
+    private const UPCOMING_SHOWN = 20;
+
     public function __construct(
         private SeriesRepository $series,
         private SupplierModelRepository $models,
@@ -66,6 +73,7 @@ final readonly class SeriesPresenter
         private ProposalSentence $sentences,
         private CreationsPresenter $creations,
         private PurchasePrice $prices = new PurchasePrice(),
+        private ShopReferential $referential = new ShopReferential(),
     ) {
     }
 
@@ -105,7 +113,9 @@ final readonly class SeriesPresenter
             'open_questions' => $open,
             'answered_questions' => $answered,
             'current_question' => $open[0] ?? null,
-            'upcoming_questions' => \array_slice($open, 1),
+            'upcoming_questions' => \array_slice($open, 1, self::UPCOMING_SHOWN),
+            'upcoming_hidden' => max(0, \count($open) - 1 - self::UPCOMING_SHOWN),
+            'suggestions' => $this->suggestions($series, $model),
             'progress' => [
                 'total' => $total,
                 'answered' => \count($answered),
@@ -119,6 +129,44 @@ final readonly class SeriesPresenter
             'threshold_percent' => (int) round($threshold * 100),
             'fields' => array_map(fn (CatalogField $field): array => ['value' => $field->value, 'label' => $this->fieldLabels->of($field->value)], CatalogField::cases()),
         ];
+    }
+
+    /**
+     * What the free answers suggest: the categories of the shop, and the values of each attribute a question is about. One
+     * list of each for the whole page, whatever the number of questions.
+     *
+     * @return array{categories: list<string>, values: array<string, list<string>>} the values by the identifier of their list
+     */
+    private function suggestions(Series $series, ?SupplierModelDefinition $model): array
+    {
+        $asked = array_filter($series->questions, fn (Question $question): bool => ($question->isOpen() || ($series->isOpen() && $question->proposal->kind->isRevisable())) && \in_array($this->form($question->proposal->kind), ['category', 'value'], true));
+        $suggestions = ['categories' => [], 'values' => []];
+
+        if ([] === $asked) {
+            return $suggestions;
+        }
+
+        $shop = new ShopIndex($this->referential->snapshot($series->locale), $model->categoryExclusions ?? []);
+
+        foreach ($asked as $question) {
+            if (ProposalKind::AttributeValue === $question->proposal->kind) {
+                $attribute = (string) ($question->proposal->details['attribute'] ?? '');
+                $suggestions['values'][self::valueListId($attribute)] ??= $shop->attribute($attribute)['values'] ?? [];
+            } elseif ([] === $suggestions['categories']) {
+                foreach ($shop->snapshot->categories as $category) {
+                    if (null !== $shop->category($category['path'])) {
+                        $suggestions['categories'][] = $category['path'];
+                    }
+                }
+            }
+        }
+
+        return $suggestions;
+    }
+
+    private static function valueListId(string $attribute): string
+    {
+        return 'catalog-assistant-series-values-'.hash('xxh32', $attribute);
     }
 
     /**
@@ -266,6 +314,7 @@ final readonly class SeriesPresenter
             'rows' => $proposal->rows,
             'reason' => $this->sentences->reason($proposal),
             'weight_note' => $weightNote,
+            'unanswered' => $proposal->isUnanswered(),
             'purchase' => $purchase,
             'purchase_note' => $purchase ? $this->translator->trans(PurchasePrice::NOTE, [], self::DOMAIN) : null,
             'creates' => $proposal->createsSomething(),
@@ -277,6 +326,7 @@ final readonly class SeriesPresenter
             'revising' => $revised,
             'buttons' => $question->isOpen() || $revised ? $this->buttons($proposal) : [],
             'allows_other' => 'accept' !== $this->form($proposal->kind),
+            'value_list' => ProposalKind::AttributeValue === $proposal->kind ? self::valueListId((string) ($proposal->details['attribute'] ?? '')) : null,
             'example' => \is_array($group) && isset($group['parent'], $group['members']) ? ['parent' => (string) $group['parent'], 'members' => array_map('strval', (array) $group['members'])] : null,
             'given_text' => $question->isOpen() || null === $question->given ? null : $this->givenText($proposal, $question->given),
         ];
@@ -325,9 +375,12 @@ final readonly class SeriesPresenter
                 break;
             default:
                 $proposed = (string) ($proposal->answer['category'] ?? $proposal->answer['value'] ?? '');
-                $buttons[] = '' === $proposed
-                    ? ['choice' => 'proposed', 'key' => 'No category', 'parameters' => [], 'proposed' => true]
-                    : ['choice' => 'proposed', 'key' => $proposal->createsSomething() ? 'Create "%value%"' : 'Use "%value%"', 'parameters' => ['%value%' => $proposed], 'proposed' => true];
+                // Nothing is proposed for a value the AI did not answer
+                if (!$proposal->isUnanswered()) {
+                    $buttons[] = '' === $proposed
+                        ? ['choice' => 'proposed', 'key' => 'No category', 'parameters' => [], 'proposed' => true]
+                        : ['choice' => 'proposed', 'key' => $proposal->createsSomething() ? 'Create "%value%"' : 'Use "%value%"', 'parameters' => ['%value%' => $proposed], 'proposed' => true];
+                }
 
                 foreach (\array_slice($proposal->choices, 0, self::OTHER_BUTTONS, true) as $index => $choice) {
                     if ($choice !== $proposed) {

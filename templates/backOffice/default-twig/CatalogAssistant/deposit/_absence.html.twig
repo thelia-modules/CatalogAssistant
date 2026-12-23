@@ -1,0 +1,24 @@
+{% if absence %}
+    {% if absence.returning > 0 %}
+        <p class="mb-2" data-testid="catalog-assistant-deposit-returning">{{ '%count% withdrawn products are in these files again: they stay offline and go back to review.'|trans({'%count%': absence.returning}, domain) }}</p>
+    {% endif %}
+    {% if absence.unreadable_lines > 0 %}
+        <p class="alert alert-warning" data-testid="catalog-assistant-deposit-absent-unreadable">{{ '%count% lines of these files cannot be read, so which products they no longer hold cannot be told: nothing is taken offline.'|trans({'%count%': absence.unreadable_lines}, domain) }}</p>
+    {% endif %}
+    {% if absence.unknown_origin > 0 %}
+        <p class="mb-2" data-testid="catalog-assistant-deposit-unknown-origin">{{ '%count% other products followed by this supplier are absent from these files too, but no import is known to have created them: they are never taken offline.'|trans({'%count%': absence.unknown_origin}, domain) }}</p>
+    {% endif %}
+    {% if absence.offer and can_publish %}
+        <div class="form-check mb-2" data-testid="catalog-assistant-deposit-withdraw">
+            <input type="hidden" name="absent_shown" value="{{ absence.offer.count }}">
+            <input class="form-check-input" type="checkbox" id="catalog-assistant-deposit-withdraw-absent" name="withdraw_absent" value="1" data-testid="catalog-assistant-deposit-withdraw-absent">
+            <label class="form-check-label" for="catalog-assistant-deposit-withdraw-absent">{{ 'Take the products absent from these files offline'|trans({}, domain) }}</label>
+            <div class="form-text" data-testid="catalog-assistant-deposit-withdraw-count">
+                {{ '%count% of the %online% products of this supplier that are online. First references: %references%'|trans({'%count%': absence.offer.count, '%online%': absence.offer.online, '%references%': absence.offer.examples|join(', ')}, domain) }}
+            </div>
+            {% if absence.empty_reference_lines > 0 %}
+                <div class="form-text" data-testid="catalog-assistant-deposit-empty-references">{{ '%count% lines of these files have no reference: a product only they describe counts as absent.'|trans({'%count%': absence.empty_reference_lines}, domain) }}</div>
+            {% endif %}
+        </div>
+    {% endif %}
+{% endif %}

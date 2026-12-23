@@ -47,6 +47,11 @@ final class AiCallFailed extends \RuntimeException
         return new self(AiFailureReason::BudgetExceeded, true, 'The AI budget of the shop is spent for now. Resume once the budget is raised in the AI settings of Thelia, or next month.', $previous);
     }
 
+    public static function monthlyCeilingReached(): self
+    {
+        return new self(AiFailureReason::MonthlyCeilingReached, true, 'The monthly AI spending ceiling of the catalog assistant is reached. Raise it in the settings of the module, on the home page of the assistant, then resume, or wait for next month.');
+    }
+
     public static function inactiveUsage(?\Throwable $previous = null): self
     {
         return new self(AiFailureReason::InactiveUsage, false, 'This AI feature is turned off, or no AI connection and model is set up for it. Turn it on and check the connection in the AI settings of Thelia.', $previous);
@@ -80,6 +85,19 @@ final class AiCallFailed extends \RuntimeException
     public static function invalidOutput(?\Throwable $previous = null): self
     {
         return new self(AiFailureReason::InvalidOutput, false, 'The AI answered twice with a result the module could not use. Try again, and tell the person who looks after the shop if it lasts.', $previous);
+    }
+
+    /**
+     * The answer reached the output limit: the same request would be cut again, the caller asks for less.
+     */
+    public static function answerCut(): self
+    {
+        return new self(AiFailureReason::AnswerCut, false, 'The answer of the AI was cut: it reached the output limit.');
+    }
+
+    public static function noUsableValue(): self
+    {
+        return new self(AiFailureReason::InvalidOutput, false, 'The AI gave no usable answer for the new values: the analysis stopped early and nothing was written. Start it again later, or check the model set up for this feature.');
     }
 
     public static function keyUnreadable(?\Throwable $previous = null): self

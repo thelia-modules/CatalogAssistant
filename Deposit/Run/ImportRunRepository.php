@@ -43,7 +43,11 @@ final readonly class ImportRunRepository
         return (new \DateTimeImmutable())->modify('-'.self::STALE_AFTER_SECONDS.' seconds')->format('Y-m-d H:i:s');
     }
 
-    public function create(int $depositId, bool $dryRun, ?int $adminId, ?int $previousImportJobId): ImportRun
+    /**
+     * @param bool     $withdrawAbsent  whether the merchant asked the import to take the absent products offline
+     * @param int|null $announcedAbsent the number of them the page showed
+     */
+    public function create(int $depositId, bool $dryRun, ?int $adminId, ?int $previousImportJobId, bool $withdrawAbsent = false, ?int $announcedAbsent = null): ImportRun
     {
         $run = (new ImportRun())
             ->setDepositId($depositId)
@@ -51,7 +55,9 @@ final readonly class ImportRunRepository
             ->setStatus(ImportRunStatus::Queued->value)
             ->setJobStarted(false)
             ->setAdminId($adminId)
-            ->setPreviousImportJobId($previousImportJobId);
+            ->setPreviousImportJobId($previousImportJobId)
+            ->setWithdrawAbsent($withdrawAbsent)
+            ->setAnnouncedAbsent($announcedAbsent);
         $run->save();
 
         return $run;
@@ -87,6 +93,23 @@ final readonly class ImportRunRepository
         $run = ImportRunQuery::create()->filterByDepositId($depositId)->orderById(Criteria::DESC)->findOne();
 
         return null === $run ? null : $this->progressOf($run);
+    }
+
+    /**
+     * The jobs of the imports of the deposit that failed and were started again: each preparation names the one before it.
+     *
+     * @return list<int>
+     */
+    public function failedImportJobIds(int $depositId): array
+    {
+        $jobIds = ImportRunQuery::create()
+            ->filterByDepositId($depositId)
+            ->filterByPreviousImportJobId(null, Criteria::ISNOTNULL)
+            ->select(['PreviousImportJobId'])
+            ->find()
+            ->getData();
+
+        return array_values(array_unique(array_map(intval(...), $jobIds)));
     }
 
     /**

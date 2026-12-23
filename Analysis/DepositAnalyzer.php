@@ -27,7 +27,10 @@ use CatalogAssistant\Supplier\SupplierModelRepository;
  * does not know; a deposit of an unknown supplier is analysed once, and its model is proposed with a series of
  * questions. Nothing is written before every AI call of the run has answered: a refused call leaves no trace. What is
  * written (the model, its marks, the series) is written together. A deposit made while a series of its model is still open gets that series back, with the questions of its own new values
- * added to it (what the series already asks is not asked again); one made while a series of its headers is open gets that series back.
+ * added to it (what the series already asks is not asked again, except the values the AI gave no usable answer for: the merchant
+ * started the analysis, they are matched again); one made while a series of its headers is open gets that series back, and only
+ * those values of it are matched again. No lock is held while the AI answers: what it answered is written on the model and the
+ * series as they are then, read again under a lock.
  */
 final readonly class DepositAnalyzer
 {
@@ -78,7 +81,7 @@ final readonly class DepositAnalyzer
             $proposed = $this->series->find($open)?->proposedModel;
 
             if (null !== $proposed) {
-                return new AnalysisOutcome(OutcomeStatus::Analysed, SupplierModelDefinition::fromArray($proposed), $open);
+                return $this->askAgain($open, SupplierModelDefinition::fromArray($proposed), $locale, $reasonLocale);
             }
         }
 
@@ -95,18 +98,33 @@ final readonly class DepositAnalyzer
     public function resolveNewValues(int $modelId, array $files, string $locale, ?string $reasonLocale = null): AnalysisOutcome
     {
         $model = $this->models->find($modelId) ?? throw new \InvalidArgumentException('This supplier model does not exist.');
-        $open = $this->series->openIdOfModel($modelId);
-        $openQuestions = null === $open ? [] : ($this->series->find($open)?->openQuestions() ?? []);
-        $asked = array_map(static fn (Question $question): string => NewValueResolver::keyOf($question->proposal->kind, $question->proposal->column, $question->proposal->subject), $openQuestions);
-
+        // Read without a lock, only to know what not to ask
+        $waiting = $this->series->openQuestionsOfModel($modelId);
+        $asked = array_map(self::keyOfQuestion(...), $waiting);
+        $again = $this->unansweredItems($waiting);
         $shop = new ShopIndex($this->referential->snapshot($locale), $model->categoryExclusions);
 
-        $resolution = $this->resolver->resolve($model, $files, $shop, $locale, $asked, $reasonLocale);
-        $arranged = $this->arranger->arrange($resolution->proposals, max(0, AnalysisBounds::MAXIMUM_QUESTIONS - \count($openQuestions)));
+        $resolution = $this->resolver->resolve($model, $files, $shop, $locale, $asked, $reasonLocale, $again);
 
-        [$updated, $marks] = $this->withMarks($this->applier->applyAll($resolution->model, $arranged['overflow']), $arranged['overflow'], $model->certaintyThreshold);
+        [$updated, $seriesId, $applied, $overflow] = Atomically::run(function () use ($modelId, $resolution, $again, $locale): array {
+            $this->series->lockModel($modelId);
+            $model = $this->models->find($modelId) ?? throw new \InvalidArgumentException('This supplier model does not exist.');
+            $open = $this->series->openIdOfModel($modelId);
+            $current = [];
 
-        [$updated, $seriesId] = Atomically::run(function () use ($updated, $model, $marks, $modelId, $arranged, $locale, $open): array {
+            foreach ($this->series->openQuestionsOfModel($modelId) as $question) {
+                $current[self::keyOfQuestion($question)] = $question;
+            }
+
+            [$applied, $new] = $this->sortAgainstQuestions($model, $resolution, $current, $again);
+            $taken = null === $open ? [] : array_filter($this->series->find($open)?->openQuestions() ?? [], static fn (Question $question): bool => !$question->proposal->isUnanswered());
+            $arranged = $this->arranger->arrange($new, max(0, AnalysisBounds::MAXIMUM_QUESTIONS - \count($taken)));
+
+            [$updated, $marks] = $this->withMarks($this->applier->applyAll($this->applier->applyAll($model, $applied), $arranged['overflow']), $arranged['overflow'], $model->certaintyThreshold);
+            // A value that has its question waits there, not among the values left without a match
+            $asked = $current + array_flip(array_map(static fn (Proposal $proposal): string => NewValueResolver::keyOf($proposal->kind, $proposal->column, $proposal->subject), $arranged['questions']));
+            $updated = $updated->withUnmatched($resolution->left)->keepingUnmatched(static fn (array $entry): bool => !isset($asked[NewValueResolver::keyOf(ProposalKind::from($entry['kind']), $entry['column'], $entry['value'])]));
+
             if ($updated->toArray() !== $model->toArray()) {
                 $updated = $this->models->save($updated);
             }
@@ -117,14 +135,120 @@ final readonly class DepositAnalyzer
 
             if (null !== $open) {
                 [] === $arranged['questions'] || $this->series->append($open, $arranged['questions']);
-
-                return [$updated, $open];
+            } elseif ([] !== $arranged['questions']) {
+                $open = $this->series->create($model->name, $locale, $modelId, null, $arranged['questions']);
             }
 
-            return [$updated, [] === $arranged['questions'] ? null : $this->series->create($model->name, $locale, $modelId, null, $arranged['questions'])];
+            return [$updated, $open, $applied, $arranged['overflow']];
         });
 
-        return new AnalysisOutcome(OutcomeStatus::Recognized, $updated, $seriesId, [], $resolution->cost, $resolution->requests, \count($arranged['overflow']) + \count($resolution->applied), $resolution->deferredReferences, $resolution->deferredValues, Creations::of($arranged['overflow']));
+        return new AnalysisOutcome(OutcomeStatus::Recognized, $updated, $seriesId, [], $resolution->cost, $resolution->requests, \count($overflow) + \count($applied), $resolution->deferredReferences, $resolution->deferredValues, Creations::of($overflow), \count($resolution->left));
+    }
+
+    /**
+     * The open series of a supplier the module does not know yet: only the values the AI gave no usable answer for are matched again.
+     *
+     * @throws AiCallFailed
+     */
+    private function askAgain(int $seriesId, SupplierModelDefinition $model, string $locale, ?string $reasonLocale): AnalysisOutcome
+    {
+        $asked = $this->series->find($seriesId);
+        $again = $this->unansweredItems($asked?->openQuestions() ?? []);
+        $openColumns = $asked?->openColumns() ?? [];
+
+        if ([] === $again) {
+            return new AnalysisOutcome(OutcomeStatus::Analysed, $model, $seriesId, unmatchedValues: \count($model->awaitedUnmatched($openColumns)));
+        }
+
+        $shop = new ShopIndex($this->referential->snapshot($locale), $model->categoryExclusions);
+        $resolution = $this->resolver->resolve($model, [], $shop, $locale, [], $reasonLocale, $again);
+
+        [$updated, $applied] = Atomically::run(function () use ($seriesId, $model, $resolution, $again): array {
+            $this->series->lockSeries($seriesId);
+            $series = $this->series->find($seriesId);
+
+            // Finished while the AI answered: the merchant has answered everything himself
+            if (null === $series || !$series->isOpen() || null === $series->proposedModel) {
+                return [$model, []];
+            }
+
+            $stored = SupplierModelDefinition::fromArray($series->proposedModel);
+            $current = [];
+
+            foreach ($series->openQuestions() as $question) {
+                $current[self::keyOfQuestion($question)] = $question;
+            }
+
+            [$applied] = $this->sortAgainstQuestions($stored, $resolution, $current, $again);
+            $updated = $this->applier->applyAll($stored, $applied);
+
+            if ($updated->toArray() !== $stored->toArray()) {
+                $this->series->updateProposedModel($seriesId, $updated);
+            }
+
+            return [$updated, $applied];
+        });
+
+        return new AnalysisOutcome(OutcomeStatus::Analysed, $updated, $seriesId, [], $resolution->cost, $resolution->requests, \count($applied), unmatchedValues: \count($updated->awaitedUnmatched($openColumns)));
+    }
+
+    /**
+     * What the AI answered, set against the questions as they are when it is written. A value asked again changes its own
+     * question, and only while that one still has no answer: what the merchant answered meanwhile stands. A value another
+     * analysis asked or settled meanwhile is left alone.
+     *
+     * @param array<string, Question> $current the open questions, by the key of their value
+     * @param list<MatchItem>         $again
+     *
+     * @return array{0: list<Proposal>, 1: list<Proposal>} the matches to write in the dictionaries, and the new questions
+     */
+    private function sortAgainstQuestions(SupplierModelDefinition $model, ValueResolution $resolution, array $current, array $again): array
+    {
+        $askedAgain = array_flip(array_map(static fn (MatchItem $item): string => NewValueResolver::keyOf($item->kind, $item->column, $item->value), $again));
+        $applied = [];
+        $new = [];
+
+        foreach ([[$resolution->applied, true], [$resolution->proposals, false]] as [$proposals, $sure]) {
+            foreach ($proposals as $proposal) {
+                $key = NewValueResolver::keyOf($proposal->kind, $proposal->column, $proposal->subject);
+                $question = $current[$key] ?? null;
+
+                if (isset($askedAgain[$key])) {
+                    if (null === $question || !$question->proposal->isUnanswered() || $proposal->isUnanswered()) {
+                        continue;
+                    }
+
+                    if ($sure) {
+                        $applied[] = $proposal;
+                        $this->series->markAnswered($question->id, $proposal->answer);
+                    } else {
+                        $this->series->reopen($question->id, $proposal);
+                    }
+                } elseif (null === $question && !$model->knows($proposal->kind->value, $proposal->subject, $proposal->details['attribute'] ?? null)) {
+                    $sure ? $applied[] = $proposal : $new[] = $proposal;
+                }
+            }
+        }
+
+        return [$applied, $new];
+    }
+
+    /**
+     * @param list<Question> $questions
+     *
+     * @return list<MatchItem> the values among them the AI gave no usable answer for
+     */
+    private function unansweredItems(array $questions): array
+    {
+        return array_values(array_map(
+            static fn (Question $question): MatchItem => NewValueResolver::itemOf($question->proposal),
+            array_filter($questions, static fn (Question $question): bool => $question->proposal->isUnanswered()),
+        ));
+    }
+
+    private static function keyOfQuestion(Question $question): string
+    {
+        return NewValueResolver::keyOf($question->proposal->kind, $question->proposal->column, $question->proposal->subject);
     }
 
     /**
@@ -143,10 +267,11 @@ final readonly class DepositAnalyzer
         $arranged = $this->arranger->arrange([...$analysis->proposals, ...$resolution->proposals]);
 
         [$base, $marks] = $this->withMarks($this->applier->applyAll($this->applier->applyAll($analysis->skeleton, $resolution->applied), $arranged['overflow']), $arranged['overflow'], $analysis->skeleton->certaintyThreshold);
+        $base = $base->withUnmatched($resolution->left);
 
         $seriesId = $this->series->create($modelName, $locale, null, $base, $arranged['questions'], $marks);
 
-        return new AnalysisOutcome(OutcomeStatus::Analysed, $base, $seriesId, [], bcadd($analysis->cost, $resolution->cost, 6), $analysis->attempts + $resolution->requests, \count($arranged['overflow']) + \count($resolution->applied), $resolution->deferredReferences, $resolution->deferredValues, Creations::of($arranged['overflow']));
+        return new AnalysisOutcome(OutcomeStatus::Analysed, $base, $seriesId, [], bcadd($analysis->cost, $resolution->cost, 6), $analysis->attempts + $resolution->requests, \count($arranged['overflow']) + \count($resolution->applied), $resolution->deferredReferences, $resolution->deferredValues, Creations::of($arranged['overflow']), \count($resolution->left));
     }
 
     /**

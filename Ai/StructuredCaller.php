@@ -31,6 +31,7 @@ use Thelia\Domain\Ai\Exception\AiProviderUnavailableException;
 use Thelia\Domain\Ai\Exception\AiRateLimitExceededException;
 use Thelia\Domain\Ai\Exception\AiUsageViolationException;
 use Thelia\Domain\Ai\Exception\InactiveAiUsageException;
+use Thelia\Domain\Ai\Guardrail\CoreGuardrail;
 
 /**
  * Calls the AI for a structured answer and asks once more when the answer is missing, cut or refused by the caller. A job
@@ -40,11 +41,14 @@ final readonly class StructuredCaller
 {
     private const MAXIMUM_ERRORS = 10;
     private const MAXIMUM_ERROR_LENGTH = 300;
+    private const CUT = 'the answer was cut before its end';
 
     public function __construct(
         private AiGatewayInterface $gateway,
         private CallObserver $observer = new CallObserver(),
         private LoggerInterface $logger = new NullLogger(),
+        private ?MonthlyCeiling $ceiling = null,
+        private ?LoggedCost $loggedCost = null,
     ) {
     }
 
@@ -62,14 +66,34 @@ final readonly class StructuredCaller
         try {
             for ($attempt = 1; $attempt <= 2; ++$attempt) {
                 $this->observer->beforeAttempt();
-                $response = $this->complete($this->requestFor($call, $messages));
-                $cost = bcadd($cost, $response->cost, 6);
-                $logIds[] = $response->logId;
 
-                $errors = $this->errorsOf($response, $validate);
+                if (true === $this->ceiling?->isReached()) {
+                    throw AiCallFailed::monthlyCeilingReached();
+                }
+
+                try {
+                    $response = $this->complete($this->requestFor($call, $messages));
+                    $cost = bcadd($cost, $response->cost, 6);
+                    $logIds[] = $logId = $response->logId;
+                    $cut = AiFinishReason::MaxTokens === $response->finishReason;
+                    $errors = $this->errorsOf($response, $validate);
+                } catch (AiGuardrailBlockedException $refused) {
+                    // The core refuses itself an answer cut short or out of shape: it was paid for all the same
+                    $logId = $refused->logId;
+                    $cost = bcadd($cost, $this->loggedCost?->of($logId) ?? '0', 6);
+                    null === $logId || $logIds[] = $logId;
+                    $cut = 'truncated' === $refused->verdict->reason;
+                    $errors = [$cut ? self::CUT : 'the answer does not have the expected structure'];
+                }
 
                 if ([] === $errors) {
                     return new StructuredResult($response->data ?? [], $cost, $attempt, $logIds);
+                }
+
+                $this->logRefusal($call, $attempt, $logId, $errors);
+
+                if ($cut && $call->stopWhenCut) {
+                    throw AiCallFailed::answerCut();
                 }
 
                 $messages[] = AiMessage::user('The previous answer was refused: '.$this->summarise($errors));
@@ -77,7 +101,8 @@ final readonly class StructuredCaller
 
             throw AiCallFailed::invalidOutput();
         } catch (AiCallFailed $failure) {
-            throw $failure->withCost($cost);
+            // A failure brings the cost of an answer paid for and blocked: it adds to the ones before
+            throw $failure->withCost('0' === $failure->cost ? $cost : bcadd($cost, $failure->cost, 6));
         }
     }
 
@@ -104,6 +129,11 @@ final readonly class StructuredCaller
         try {
             return $this->gateway->complete($request);
         } catch (AiExceptionInterface $exception) {
+            // A refused answer, not a refused request: it is asked again like any answer the module refuses
+            if ($exception instanceof AiGuardrailBlockedException && CoreGuardrail::OutputSchema->value === $exception->verdict->guardrail) {
+                throw $exception;
+            }
+
             // The merchant reads a plain message; the cause the AI layer gives (the key already hidden) stays for the developer.
             $expected = $exception instanceof AiBudgetExceededException || $exception instanceof InactiveAiUsageException || $exception instanceof AiRateLimitExceededException;
             // A refusal the merchant can foresee (budget, inactive usage, rate limit) is information; a provider failure is a warning.
@@ -113,7 +143,10 @@ final readonly class StructuredCaller
                 'exception' => $exception::class,
             ]);
 
-            throw $this->translate($exception);
+            // A guardrail that blocks the answer blocks one the shop paid for
+            $paid = $exception instanceof AiGuardrailBlockedException ? $this->loggedCost?->of($exception->logId) ?? '0' : '0';
+
+            throw $this->translate($exception)->withCost($paid);
         }
     }
 
@@ -124,12 +157,12 @@ final readonly class StructuredCaller
      */
     private function errorsOf(AiResponse $response, callable $validate): array
     {
-        if (null === $response->data) {
-            return ['the answer holds no structured data'];
+        if (AiFinishReason::MaxTokens === $response->finishReason) {
+            return [self::CUT];
         }
 
-        if (AiFinishReason::MaxTokens === $response->finishReason) {
-            return ['the answer was cut before its end'];
+        if (null === $response->data) {
+            return ['the answer holds no structured data'];
         }
 
         return array_values($validate($response->data));
@@ -140,9 +173,39 @@ final readonly class StructuredCaller
      */
     private function summarise(array $errors): string
     {
-        $kept = array_map(static fn (string $error): string => mb_strimwidth($error, 0, self::MAXIMUM_ERROR_LENGTH, '...', 'UTF-8'), \array_slice($errors, 0, self::MAXIMUM_ERRORS));
+        return implode('; ', $this->bounded($errors)).'. Answer again with the whole corrected result.';
+    }
 
-        return implode('; ', $kept).'. Answer again with the whole corrected result.';
+    /**
+     * Why an answer was refused, for the developer. The log never holds the answer, nor data of the supplier or of the shop:
+     * errors that may quote some are cut down to the position they are about.
+     *
+     * @param list<string> $errors
+     */
+    private function logRefusal(StructuredCall $call, int $attempt, ?int $logId, array $errors): void
+    {
+        $loggable = $call->errorsHoldNoData ? $errors : array_map(
+            static fn (string $error): string => str_contains($error, ':') ? strstr($error, ':', true) : '(detail not logged)',
+            $errors,
+        );
+
+        $this->logger->warning('Catalog assistant: an answer of the AI to the usage "{usage}" was refused (try {attempt}, AI usage log {log}, {count} error(s)): {errors}', [
+            'usage' => $call->usageId,
+            'attempt' => $attempt,
+            'log' => $logId,
+            'count' => \count($errors),
+            'errors' => implode('; ', $this->bounded($loggable)),
+        ]);
+    }
+
+    /**
+     * @param list<string> $errors
+     *
+     * @return list<string>
+     */
+    private function bounded(array $errors): array
+    {
+        return array_map(static fn (string $error): string => mb_strimwidth($error, 0, self::MAXIMUM_ERROR_LENGTH, '...', 'UTF-8'), \array_slice($errors, 0, self::MAXIMUM_ERRORS));
     }
 
     private function translate(AiExceptionInterface $exception): AiCallFailed

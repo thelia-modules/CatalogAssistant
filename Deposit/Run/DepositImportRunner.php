@@ -85,7 +85,7 @@ final readonly class DepositImportRunner
 
         $launched = $run->getDryRun()
             ? $this->imports->simulate($deposit, $run->getAdminId(), $beat)
-            : $this->imports->import($deposit, $run->getAdminId(), $beat);
+            : $this->imports->import($deposit, $run->getAdminId(), $beat, $run->getPreviousImportJobId(), (bool) $run->getWithdrawAbsent(), $run->getAnnouncedAbsent());
 
         $this->settle($run, function () use ($run, $launched): void {
             $this->runs->finish($run, $launched['started']);

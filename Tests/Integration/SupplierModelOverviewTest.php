@@ -49,7 +49,7 @@ final class SupplierModelOverviewTest extends IntegrationTestCase
             $byId[$entry['model']->id] = $entry;
         }
 
-        self::assertSame(['model', 'sheets', 'toReview', 'lastDepositAt'], array_keys($byId[$busy->id]));
+        self::assertSame(['model', 'sheets', 'toReview', 'withdrawn', 'lastDepositAt'], array_keys($byId[$busy->id]));
         self::assertEquals($busy, $byId[$busy->id]['model']);
         self::assertSame(5, $byId[$busy->id]['sheets']);
         self::assertSame(2, $byId[$busy->id]['toReview']);

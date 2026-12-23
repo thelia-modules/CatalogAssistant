@@ -46,24 +46,15 @@ final readonly class NewValueResolver
     /**
      * @param list<DepositInput> $inputs
      * @param list<string>       $asked  keys (see keyOf) of the values a question of an open series already holds: they are not matched again
+     * @param list<MatchItem>    $again  the values asked before without a usable answer, matched again because the merchant started an analysis
      *
      * @throws AiCallFailed
      */
-    public function resolve(SupplierModelDefinition $model, array $inputs, ShopIndex $shop, string $locale, array $asked = [], ?string $reasonLocale = null): ValueResolution
+    public function resolve(SupplierModelDefinition $model, array $inputs, ShopIndex $shop, string $locale, array $asked = [], ?string $reasonLocale = null, array $again = []): ValueResolution
     {
-        [$valueItems, $deferredValues] = $this->valueItems($model, $inputs, $shop);
-        $items = $valueItems;
-        $deferred = 0;
-
-        if (null === $this->columnOf($model, CatalogField::Category) && $this->profile->canReadReferences($model)) {
-            [$references, $deferred] = $this->referenceItems($model, $inputs);
-            array_push($items, ...$references);
-        }
-
-        if ([] !== $asked) {
-            $taken = array_flip($asked);
-            $items = array_values(array_filter($items, static fn (MatchItem $item): bool => !isset($taken[self::keyOf($item->kind, $item->column, $item->value)])));
-        }
+        [$items, $deferred, $deferredValues] = [] === $inputs ? [[], 0, 0] : $this->newItems($model, $inputs, $shop);
+        $taken = array_flip([...$asked, ...array_map(self::keyOfItem(...), $again)]);
+        $items = [...array_values(array_filter($items, static fn (MatchItem $item): bool => !isset($taken[self::keyOfItem($item)]))), ...$again];
 
         if ([] === $items) {
             return new ValueResolution($model, [], '0', 0, $deferred, [], $deferredValues);
@@ -86,12 +77,79 @@ final readonly class NewValueResolver
             $proposals[] = $proposal;
         }
 
-        return new ValueResolution($model, $proposals, $outcome->cost, $outcome->requests, $deferred, $applied, $deferredValues);
+        foreach ($outcome->unanswered as $item) {
+            $proposals[] = self::unansweredProposalOf($item);
+        }
+
+        // A value asked again keeps its question, whatever becomes of this run
+        $asking = array_flip(array_map(self::keyOfItem(...), $again));
+        $left = [];
+
+        foreach ($outcome->deferred as $item) {
+            if (isset($asking[self::keyOfItem($item)])) {
+                continue;
+            }
+
+            ProposalKind::Reference === $item->kind ? ++$deferred : ++$deferredValues;
+            $left[] = ['kind' => $item->kind->value, 'column' => $item->column, 'value' => $item->value, 'attribute' => $item->attribute];
+        }
+
+        return new ValueResolution($model, $proposals, $outcome->cost, $outcome->requests, $deferred, $applied, $deferredValues, $left);
+    }
+
+    /**
+     * The values of these files that an analysis left without a match and that nothing knows yet. No AI call.
+     *
+     * @param list<DepositInput> $inputs
+     */
+    public function countUnmatched(SupplierModelDefinition $model, array $inputs, ShopIndex $shop): int
+    {
+        $unmatched = [];
+
+        foreach ($model->unmatched as $entry) {
+            $unmatched[$entry['kind']."\x1F".($entry['column'] ?? '')."\x1F".mb_strtolower(trim($entry['value']))] = true;
+        }
+
+        [$items] = $this->newItems($model, $inputs, $shop, \PHP_INT_MAX);
+
+        return \count(array_filter($items, static fn (MatchItem $item): bool => isset($unmatched[self::keyOfItem($item)])));
+    }
+
+    /**
+     * The value of a question the AI gave no usable answer for, to be matched again.
+     */
+    public static function itemOf(Proposal $proposal): MatchItem
+    {
+        return new MatchItem($proposal->kind, $proposal->subject, $proposal->rows, $proposal->column, $proposal->details['attribute'] ?? null, $proposal->parameters['%title%'] ?? null);
+    }
+
+    /**
+     * @param list<DepositInput> $inputs
+     * @param int|null           $bound  new values kept of a column and new products, the bounds of an analysis when null
+     *
+     * @return array{0: list<MatchItem>, 1: int, 2: int} the items, the products and the distinct values left beyond a bound
+     */
+    private function newItems(SupplierModelDefinition $model, array $inputs, ShopIndex $shop, ?int $bound = null): array
+    {
+        [$items, $deferredValues] = $this->valueItems($model, $inputs, $shop, $bound ?? $this->maximumValuesPerColumn);
+        $deferred = 0;
+
+        if (null === $this->columnOf($model, CatalogField::Category) && $this->profile->canReadReferences($model)) {
+            [$references, $deferred] = $this->referenceItems($model, $inputs, $bound ?? self::MAXIMUM_NEW_REFERENCES);
+            array_push($items, ...$references);
+        }
+
+        return [$items, $deferred, $deferredValues];
     }
 
     public static function keyOf(ProposalKind $kind, ?string $column, string $value): string
     {
         return $kind->value."\x1F".$column."\x1F".mb_strtolower(trim($value));
+    }
+
+    private static function keyOfItem(MatchItem $item): string
+    {
+        return self::keyOf($item->kind, $item->column, $item->value);
     }
 
     private function proposalOf(MatchResult $result, SupplierModelDefinition $model): Proposal
@@ -132,13 +190,44 @@ final readonly class NewValueResolver
     }
 
     /**
+     * The question of a value the AI gave no usable answer for: it proposes nothing, the merchant says.
+     */
+    public static function unansweredProposalOf(MatchItem $item): Proposal
+    {
+        $isAttribute = ProposalKind::AttributeValue === $item->kind;
+        $parameters = ['%value%' => $item->value];
+
+        if ($isAttribute) {
+            $parameters['%attribute%'] = (string) $item->attribute;
+        }
+
+        if (ProposalKind::Reference === $item->kind) {
+            $parameters['%title%'] = mb_strimwidth((string) $item->title, 0, AnalysisBounds::MATCHING_TITLE_CHARACTERS, '...', 'UTF-8');
+        }
+
+        return new Proposal(
+            $item->kind,
+            $item->value,
+            $item->column,
+            $parameters,
+            $isAttribute ? ['value' => ''] : ['category' => ''],
+            $isAttribute ? [$item->value] : [],
+            0.0,
+            Proposal::UNANSWERED_REASON,
+            $item->rows,
+            false,
+            [Proposal::UNANSWERED => true] + ($isAttribute ? ['attribute' => (string) $item->attribute] : []),
+        );
+    }
+
+    /**
      * The new families and the new values of the attributes the file holds.
      *
      * @param list<DepositInput> $inputs
      *
      * @return array{0: list<MatchItem>, 1: int} the items, and the number of distinct values left for a next run
      */
-    private function valueItems(SupplierModelDefinition $model, array $inputs, ShopIndex $shop): array
+    private function valueItems(SupplierModelDefinition $model, array $inputs, ShopIndex $shop, int $bound): array
     {
         $families = $this->columnOf($model, CatalogField::Category);
         $attributes = $this->attributeColumns($model, $shop);
@@ -148,7 +237,7 @@ final readonly class NewValueResolver
         }
 
         $wanted = array_filter([$families, ...array_keys($attributes)]);
-        [$counts, $deferred] = $this->count($model, $inputs, $wanted);
+        [$counts, $deferred] = $this->count($model, $inputs, $wanted, $bound);
         $items = [];
 
         if (null !== $families) {
@@ -189,7 +278,7 @@ final readonly class NewValueResolver
      *
      * @return array{0: list<MatchItem>, 1: int} the items, and the number of products left for a next run
      */
-    private function referenceItems(SupplierModelDefinition $model, array $inputs): array
+    private function referenceItems(SupplierModelDefinition $model, array $inputs, int $bound): array
     {
         $grouping = ProfileRows::groupingOf($model);
         $titleColumn = $this->columnOf($model, CatalogField::Title);
@@ -212,7 +301,7 @@ final readonly class NewValueResolver
                 continue;
             }
 
-            if (\count($products) >= self::MAXIMUM_NEW_REFERENCES) {
+            if (\count($products) >= $bound) {
                 ++$deferred;
 
                 continue;
@@ -239,7 +328,7 @@ final readonly class NewValueResolver
      *
      * @return array{0: array<string, array<string, int>>, 1: int} the counts, and the number of distinct values beyond the bound of a column, which are not counted
      */
-    private function count(SupplierModelDefinition $model, array $inputs, array $columns): array
+    private function count(SupplierModelDefinition $model, array $inputs, array $columns, int $bound): array
     {
         $filters = $this->rules->fromArray(array_values(array_filter($model->profile['rules'] ?? [], static fn (array $rule): bool => 'filter' === ($rule['type'] ?? null))));
         $counts = [];
@@ -289,7 +378,7 @@ final readonly class NewValueResolver
                             continue;
                         }
 
-                        if (isset($counts[$column][$value]) || \count($counts[$column] ?? []) < $this->maximumValuesPerColumn) {
+                        if (isset($counts[$column][$value]) || \count($counts[$column] ?? []) < $bound) {
                             $counts[$column][$value] = ($counts[$column][$value] ?? 0) + 1;
                         } else {
                             $beyond[$column][$value] = true;

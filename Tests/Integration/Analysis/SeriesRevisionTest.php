@@ -17,6 +17,7 @@ namespace CatalogAssistant\Tests\Integration\Analysis;
 use CatalogAssistant\Analysis\InvalidAnswer;
 use CatalogAssistant\Analysis\Proposal;
 use CatalogAssistant\Analysis\ProposalKind;
+use CatalogAssistant\Analysis\Question;
 use CatalogAssistant\Analysis\RevisionRefused;
 use CatalogAssistant\Analysis\SeriesRepository;
 use CatalogAssistant\Analysis\SeriesService;
@@ -111,6 +112,65 @@ final class SeriesRevisionTest extends IntegrationTestCase
         $this->service()->revise($questions[0], ['field' => 'category', 'name' => null, 'locale' => null]);
 
         self::assertSame($before, json_encode($this->proposed($series), \JSON_THROW_ON_ERROR), 'the same meaning is accepted');
+    }
+
+    public function testAFamilyAnsweredBeforeItsColumnIsCorrectedWritesNoCategoryInTheOtherField(): void
+    {
+        $series = $this->unknownSeries([$this->family('JET HELMETS', 'Type zz', 'Casques zz > Jet zz'), $this->column('Type zz', 'category')]);
+        [$family, $column] = AnalysisQuestionQuery::create()->filterBySeriesId($series)->orderByPosition()->find()->getColumnValues('Id');
+        $feature = ['field' => 'feature', 'name' => 'Type zz', 'locale' => null];
+
+        $this->service()->answer($family, ['category' => 'Casques zz > Jet zz']);
+        self::assertSame('Casques zz > Jet zz', $this->mapRule($series, 'Type zz')['JET HELMETS']);
+
+        $this->service()->answer($column, $feature);
+        self::assertFalse($this->hasMap($series, 'Type zz'), 'the category is not written in the feature');
+
+        $this->service()->revise($family, ['category' => 'Casques zz > Intégral zz']);
+        self::assertFalse($this->hasMap($series, 'Type zz'), 'nor by another answer about the family');
+
+        $this->service()->revise($column, ['field' => 'category', 'name' => null, 'locale' => null]);
+        self::assertSame('Casques zz > Intégral zz', $this->mapRule($series, 'Type zz')['JET HELMETS'], 'the answer is back with the category');
+    }
+
+    public function testTheValuesOfAnAttributeFollowItsColumnWhateverTheCaseOfItsName(): void
+    {
+        $value = self::proposal(ProposalKind::AttributeValue, 'NOIR', 'Teinte', ['value' => 'Noir zz'], ['attribute' => 'Couleur zz']);
+        $series = $this->unknownSeries([$value, $this->column('Teinte', 'attribute')]);
+        [$noir, $column] = AnalysisQuestionQuery::create()->filterBySeriesId($series)->orderByPosition()->find()->getColumnValues('Id');
+        $attribute = ['field' => 'attribute', 'name' => ' couleur ZZ', 'locale' => null];
+
+        $this->service()->answer($noir, ['value' => 'Noir zz']);
+        $this->service()->answer($column, $attribute);
+        self::assertSame('Noir zz', $this->mapRule($series, 'Teinte')['NOIR'], 'the column is still read as this attribute');
+
+        $rules = $this->proposed($series)['profile']['rules'];
+        self::assertCount(1, array_filter($rules, static fn (array $rule): bool => 'map' === $rule['type'] && 'Teinte' === $rule['column']));
+    }
+
+    public function testAProposedCategoryIsNoLongerAskedOnceItsColumnIsCorrected(): void
+    {
+        $series = $this->unknownSeries([$this->column('Type zz', 'category'), $this->family('JET HELMETS', 'Type zz', 'Casques zz > Jet zz')]);
+        [$column, $family] = AnalysisQuestionQuery::create()->filterBySeriesId($series)->orderByPosition()->find()->getColumnValues('Id');
+
+        $this->service()->answer($column, ['field' => 'feature', 'name' => 'Type zz', 'locale' => null]);
+
+        self::assertSame([], (new SeriesRepository())->find($series)->openQuestions());
+
+        $this->service()->revise($column, ['field' => 'category', 'name' => null, 'locale' => null]);
+
+        self::assertSame([$family], array_map(static fn (Question $question): int => $question->id, (new SeriesRepository())->find($series)->openQuestions()), 'asked again with the category');
+    }
+
+    private function hasMap(int $series, string $column): bool
+    {
+        foreach ($this->proposed($series)['profile']['rules'] ?? [] as $rule) {
+            if ('map' === $rule['type'] && $column === $rule['column']) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function testAFamilyAnsweredThenAnsweredAgainKeepsOnlyTheSecondAndCreatesNoCategory(): void

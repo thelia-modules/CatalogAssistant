@@ -18,11 +18,18 @@ use CatalogAssistant\Model\AnalysisQuestion;
 use CatalogAssistant\Model\AnalysisQuestionQuery;
 use CatalogAssistant\Model\AnalysisSeries;
 use CatalogAssistant\Model\AnalysisSeriesQuery;
+use CatalogAssistant\Model\Map\AnalysisQuestionTableMap;
+use CatalogAssistant\Model\Map\AnalysisSeriesTableMap;
+use CatalogAssistant\Model\Map\SupplierModelTableMap;
 use CatalogAssistant\Recognition\DepositFile;
 use CatalogAssistant\Recognition\HeaderNormalizer;
 use CatalogAssistant\Recognition\SupplierRecognizer;
+use CatalogAssistant\Supplier\InvalidSupplierModel;
 use CatalogAssistant\Supplier\SupplierModelDefinition;
+use CatalogAssistant\Supplier\SupplierModelRepository;
 use Propel\Runtime\ActiveQuery\Criteria;
+use Propel\Runtime\Propel;
+use Thelia\Config\DatabaseConfiguration;
 
 final readonly class SeriesRepository
 {
@@ -83,12 +90,52 @@ final readonly class SeriesRepository
     }
 
     /**
+     * Locks the row of a supplier model until the end of the transaction: the analysis, the answers and the end of a
+     * series of this supplier write one after the other. To be called before anything else is read in the transaction.
+     */
+    public function lockModel(int $supplierModelId): void
+    {
+        $this->lock('catalog_assistant_supplier_model', $supplierModelId);
+        SupplierModelTableMap::clearInstancePool();
+        $this->forgetPooledSeries();
+    }
+
+    /**
+     * The same for the series of a supplier the module does not know yet.
+     */
+    public function lockSeries(int $seriesId): void
+    {
+        $this->lock('catalog_assistant_analysis_series', $seriesId);
+        $this->forgetPooledSeries();
+    }
+
+    public function __construct(private SupplierModelRepository $models = new SupplierModelRepository())
+    {
+    }
+
+    /**
+     * The questions waiting for an answer in the open series of a supplier model, the oldest series first.
+     *
+     * @return list<Question>
+     */
+    public function openQuestionsOfModel(int $supplierModelId): array
+    {
+        $questions = [];
+
+        foreach (AnalysisSeriesQuery::create()->filterBySupplierModelId($supplierModelId)->filterByStatus(Series::OPEN)->orderById()->find() as $row) {
+            array_push($questions, ...$this->openQuestionsOf($row));
+        }
+
+        return $questions;
+    }
+
+    /**
      * The latest series of a model the module knows that still has a question to answer.
      */
     public function openIdOfModel(int $supplierModelId): ?int
     {
         foreach (AnalysisSeriesQuery::create()->filterBySupplierModelId($supplierModelId)->filterByStatus(Series::OPEN)->orderById(Criteria::DESC)->find() as $row) {
-            if (AnalysisQuestionQuery::create()->filterBySeriesId($row->getId())->filterByStatus(Question::OPEN)->exists()) {
+            if ([] !== $this->openQuestionsOf($row)) {
                 return $row->getId();
             }
         }
@@ -146,6 +193,8 @@ final readonly class SeriesRepository
             $questions[] = $this->questionOf($question);
         }
 
+        $questions = $this->stillAsked($row, $questions);
+
         return new Series(
             $row->getId(),
             $row->getSupplierModelId(),
@@ -201,6 +250,86 @@ final readonly class SeriesRepository
         }
 
         $row->save();
+    }
+
+    /**
+     * @return list<Question>
+     */
+    private function openQuestionsOf(AnalysisSeries $series): array
+    {
+        $questions = [];
+
+        foreach (AnalysisQuestionQuery::create()->filterBySeriesId($series->getId())->filterByStatus(Question::OPEN)->orderByPosition()->find() as $question) {
+            $questions[] = $this->questionOf($question);
+        }
+
+        return $this->stillAsked($series, $questions);
+    }
+
+    /**
+     * An open question about a value is no longer asked once its column was corrected into another field. One the AI gave
+     * no usable answer for is not asked either once the value is known, or its column no longer read. It stays stored, and
+     * comes back if the column is read that way again.
+     *
+     * @param list<Question> $questions
+     *
+     * @return list<Question>
+     */
+    private function stillAsked(AnalysisSeries $series, array $questions): array
+    {
+        $isOpenValue = static fn (Question $question): bool => $question->isOpen()
+            && \in_array($question->proposal->kind, [ProposalKind::Family, ProposalKind::AttributeValue, ProposalKind::Reference], true);
+
+        if ([] === array_filter($questions, $isOpenValue)) {
+            return $questions;
+        }
+
+        $model = $this->modelOf($series);
+
+        if (null === $model) {
+            return $questions;
+        }
+
+        $openColumns = Series::openColumnsOf($questions);
+
+        return array_values(array_filter($questions, static function (Question $question) use ($isOpenValue, $model, $openColumns): bool {
+            $proposal = $question->proposal;
+
+            if (!$isOpenValue($question)) {
+                return true;
+            }
+
+            return $proposal->isUnanswered()
+                ? $model->awaits($proposal->kind->value, $proposal->column, $proposal->subject, $proposal->details['attribute'] ?? null, $openColumns)
+                : !$model->readsAsAnotherField($proposal->kind->value, $proposal->column, $proposal->details['attribute'] ?? null);
+        }));
+    }
+
+    private function modelOf(AnalysisSeries $series): ?SupplierModelDefinition
+    {
+        if (null !== $series->getSupplierModelId()) {
+            return $this->models->find($series->getSupplierModelId());
+        }
+
+        try {
+            return null === $series->getProposedModel() ? null : SupplierModelDefinition::fromArray($this->decode($series->getProposedModel()));
+        } catch (InvalidSupplierModel) {
+            return null;
+        }
+    }
+
+    private function lock(string $table, int $id): void
+    {
+        $statement = Propel::getWriteConnection(DatabaseConfiguration::THELIA_CONNECTION_NAME)
+            ->prepare('SELECT `id` FROM `'.$table.'` WHERE `id` = ? FOR UPDATE');
+        $statement->execute([$id]);
+        $statement->closeCursor();
+    }
+
+    private function forgetPooledSeries(): void
+    {
+        AnalysisSeriesTableMap::clearInstancePool();
+        AnalysisQuestionTableMap::clearInstancePool();
     }
 
     private function questionOf(AnalysisQuestion $row): Question

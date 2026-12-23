@@ -21,11 +21,15 @@ final readonly class MatchOutcome
 {
     /**
      * @param list<MatchResult> $results
+     * @param list<MatchItem>   $unanswered the values no try answered rightly
+     * @param list<MatchItem>   $deferred   the values left for another analysis: the run stopped before it got an answer for them
      */
     public function __construct(
         public array $results,
         public string $cost,
         public int $requests,
+        public array $unanswered = [],
+        public array $deferred = [],
     ) {
     }
 }

@@ -2,7 +2,7 @@
 {% set domain = 'catalogassistant.bo.default-twig' %}
 
 {% macro field_label(field, domain) %}
-    {%- set known = {'*': 'Every line', '#parent-reference': 'Parent reference', 'writing': 'Writing', 'category': 'Category', 'brand': 'Brand', 'template': 'Template', 'feature': 'Feature'} -%}
+    {%- set known = {'*': 'Every line', '#parent-reference': 'Parent reference', 'writing': 'Writing', 'category': 'Category', 'brand': 'Brand', 'template': 'Template', 'feature': 'Feature', 'withdrawn': 'Withdrawal'} -%}
     {{- known[field] is defined ? known[field]|trans({}, domain) : field -}}
 {% endmacro %}
 

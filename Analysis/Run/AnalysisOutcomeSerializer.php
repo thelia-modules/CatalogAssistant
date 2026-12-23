@@ -25,13 +25,15 @@ final readonly class AnalysisOutcomeSerializer
     private const CREATIONS_KEPT = 1000;
 
     /**
-     * @return array{status: string, modelId: int|null, seriesId: int|null, candidates: list<array{modelId: int|null, modelName: string, score: float}>, cost: string, requests: int, appliedWithoutQuestion: int, deferredReferences: int, deferredValues: int, creations?: list<array{kind: string, name: string, column: ?string, attribute: ?string, rows: int}>, creationsTotal?: int}
+     * @return array{status: string, modelId: int|null, seriesId: int|null, candidates: list<array{modelId: int|null, modelName: string, score: float}>, cost: string, requests: int, appliedWithoutQuestion: int, deferredReferences: int, deferredValues: int, creations?: list<array{kind: string, name: string, column: ?string, attribute: ?string, rows: int}>, creationsTotal?: int, unmatchedValues?: int}
      */
     public function serialize(AnalysisOutcome $outcome): array
     {
         $creations = [] === $outcome->creations ? [] : ['creations' => \array_slice($outcome->creations, 0, self::CREATIONS_KEPT), 'creationsTotal' => \count($outcome->creations)];
 
-        return $creations + [
+        $unmatched = 0 === $outcome->unmatchedValues ? [] : ['unmatchedValues' => $outcome->unmatchedValues];
+
+        return $creations + $unmatched + [
             'status' => $outcome->status->value,
             'modelId' => $outcome->model?->id,
             'seriesId' => $outcome->seriesId,

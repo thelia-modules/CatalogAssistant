@@ -14,7 +14,11 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Controller\Admin;
 
+use CatalogAssistant\Absence\AbsenceApplier;
+use CatalogAssistant\Absence\AbsenceRetry;
+use CatalogAssistant\Absence\SupplierBusy;
 use CatalogAssistant\Admin\DropZoneLimits;
+use CatalogAssistant\Admin\Presenter\AbsencePresenter;
 use CatalogAssistant\Admin\Presenter\CategoryChoices;
 use CatalogAssistant\Admin\Presenter\DepositFeedback;
 use CatalogAssistant\Admin\Presenter\DepositPresenter;
@@ -25,6 +29,7 @@ use CatalogAssistant\Admin\SizeFormatter;
 use CatalogAssistant\Admin\SubmissionLedger;
 use CatalogAssistant\Analysis\Run\AnalysisLauncher;
 use CatalogAssistant\Analysis\Run\AnalysisRefused;
+use CatalogAssistant\Analysis\SeriesService;
 use CatalogAssistant\Deposit\Deposit;
 use CatalogAssistant\Deposit\DepositRefused;
 use CatalogAssistant\Deposit\DepositRepository;
@@ -32,6 +37,7 @@ use CatalogAssistant\Deposit\DepositStore;
 use CatalogAssistant\Deposit\Run\DepositImportLauncher;
 use CatalogAssistant\Deposit\Run\ImportRunProgress;
 use CatalogAssistant\Deposit\Run\ImportRunStatus;
+use CatalogAssistant\Deposit\SeriesDeposits;
 use CatalogAssistant\Supplier\InvalidSupplierModel;
 use CatalogAssistant\Supplier\SupplierModelRepository;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
@@ -43,6 +49,7 @@ use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Thelia\Core\HttpFoundation\Session\Session;
 use Thelia\Core\Security\AccessManager;
+use Thelia\Log\Tlog;
 use Thelia\Model\Lang;
 
 /**
@@ -56,6 +63,8 @@ final readonly class DepositController
         private ScreenRenderer $screens,
         private DepositFeedback $feedback,
         private DepositPresenter $presenter,
+        private AbsencePresenter $absences,
+        private AbsenceApplier $absenceApplier,
         private UrlGeneratorInterface $urls,
         private DepositStore $store,
         private DepositRepository $deposits,
@@ -66,6 +75,8 @@ final readonly class DepositController
         private SizeFormatter $sizes,
         private SubmissionLedger $submissions,
         private CategoryChoices $categories,
+        private SeriesService $seriesService,
+        private SeriesDeposits $seriesDeposits,
     ) {
     }
 
@@ -168,6 +179,8 @@ final readonly class DepositController
             'files_open' => $this->store->canChangeFiles($id),
             'max_files' => DepositStore::MAX_FILES,
             'category_choices' => null === $deposit->supplierModelId && $this->access->can(AccessManager::CREATE) ? $this->categories->offer($deposit->categoryExclusions) : [],
+            'absence' => $this->absences->ofDeposit($deposit),
+            'can_publish' => $this->access->canPublish(),
         ] + $this->limitsForTheTemplate());
     }
 
@@ -277,6 +290,38 @@ final readonly class DepositController
             : $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], 'The analysis is waiting: no worker took it yet', [], 'warning');
     }
 
+    /**
+     * The values left without a match become questions of the merchant: no AI is called.
+     */
+    #[Route('/admin/catalog-assistant/deposit/{id}/answer-myself', name: 'catalogassistant.deposit.answer_myself', methods: ['POST'], requirements: ['id' => '\d+'])]
+    public function answerMyself(int $id, Request $request): Response
+    {
+        if ($denied = $this->access->check(AccessManager::CREATE)) {
+            return $denied;
+        }
+
+        if (!$this->feedback->tokenIsValid($request)) {
+            return $this->tokenRefused($request, $id);
+        }
+
+        $deposit = $this->deposits->find($id);
+
+        if (!$deposit instanceof Deposit) {
+            return $this->feedback->notFound();
+        }
+
+        $series = null === $deposit->supplierModelId ? null : $this->seriesService->answerMyself($deposit->supplierModelId, Lang::getDefaultLanguage()->getLocale());
+
+        if (null === $series) {
+            return $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], 'No value waits for an answer');
+        }
+
+        $this->seriesDeposits->link($id, $series);
+        $this->access->log(AccessManager::CREATE, 'Catalog assistant: values to answer by hand', $id);
+
+        return $this->feedback->back($request, 'catalogassistant.series.show', ['id' => $series], 'The values left without a match are now questions for you', [], 'success');
+    }
+
     #[Route('/admin/catalog-assistant/deposit/{id}/simulate', name: 'catalogassistant.deposit.simulate', methods: ['POST'], requirements: ['id' => '\d+'])]
     public function simulate(int $id, Request $request): Response
     {
@@ -333,15 +378,97 @@ final readonly class DepositController
             return $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], 'Tick the box to confirm that the catalog may be changed');
         }
 
+        // Taking products offline is what putting sheets online is: the same right. Handing out again keeps the choice
+        $withdrawAbsent = !$resume && '1' === $request->request->get('withdraw_absent');
+
+        if ($withdrawAbsent && ($denied = $this->access->checkPublish())) {
+            return $denied;
+        }
+
+        $announced = (string) $request->request->get('absent_shown', '');
+
         try {
-            $preparation = $resume ? $this->resumed($id, false) : $this->preparations->import($id, $this->access->adminId());
+            $preparation = $resume ? $this->resumed($id, false) : $this->preparations->import($id, $this->access->adminId(), $withdrawAbsent, ctype_digit($announced) ? (int) $announced : null);
         } catch (DepositRefused|InvalidSupplierModel $refused) {
             return $this->importRefused($request, $id, $refused);
         }
 
-        $this->access->log(AccessManager::UPDATE, 'Catalog assistant: import asked', $id);
+        $this->access->log(AccessManager::UPDATE, $withdrawAbsent ? 'Catalog assistant: import asked, the products absent from the files to be taken offline' : 'Catalog assistant: import asked', $id);
 
         return $this->asked($request, $preparation);
+    }
+
+    /**
+     * Runs what follows the import, when it failed to. It takes products offline only when the box was ticked as the
+     * import was asked, and then takes the same rights as ticking it.
+     */
+    #[Route('/admin/catalog-assistant/deposit/{id}/withdraw-absent', name: 'catalogassistant.deposit.withdraw_absent', methods: ['POST'], requirements: ['id' => '\d+'])]
+    public function withdrawAbsent(int $id, Request $request): Response
+    {
+        if ($denied = $this->access->check(AccessManager::UPDATE)) {
+            return $denied;
+        }
+
+        if (!$this->feedback->tokenIsValid($request)) {
+            return $this->tokenRefused($request, $id);
+        }
+
+        $deposit = $this->deposits->find($id);
+
+        if (!$deposit instanceof Deposit) {
+            return $this->feedback->notFound();
+        }
+
+        $asked = $this->absenceApplier->withdrawalAsked($deposit);
+
+        if ($asked && ($denied = $this->access->checkPublish())) {
+            return $denied;
+        }
+
+        $back = fn (string $message, string $type = 'warning'): Response => $this->feedback->back($request, 'catalogassistant.deposit.show', ['id' => $id], $message, [], $type);
+        $refusal = static fn (?AbsenceRetry $retry): string => match ($retry) {
+            AbsenceRetry::Expired => $asked
+                ? 'The import ended more than 24 hours ago, or its end is not recorded: the products absent from the files can no longer be taken offline. Make a new deposit of the files and simulate it.'
+                : 'The import ended more than 24 hours ago, or its end is not recorded: what follows it can no longer be run. Make a new deposit of the files and simulate it.',
+            AbsenceRetry::Superseded => $asked
+                ? 'A later import of this supplier exists: the list of absent products of this one is out of date. Run a new import.'
+                : 'A later import of this supplier exists: what follows this one can no longer be run. Run a new import.',
+            AbsenceRetry::Impossible => 'What the files of this import held was not kept: run a new import.',
+            default => 'There is nothing to relaunch',
+        };
+        $retry = $this->absenceApplier->retryOf($deposit);
+
+        if (AbsenceRetry::Available !== $retry) {
+            return $back($refusal($retry));
+        }
+
+        $this->access->log(AccessManager::UPDATE, $asked ? 'Catalog assistant: taking the absent products offline relaunched' : 'Catalog assistant: what follows an import relaunched', $id);
+        $running = $asked ? 'The products are being taken offline already: reload this page in a moment.' : 'What follows the import is running already: reload this page in a moment.';
+
+        try {
+            $ran = $this->absenceApplier->apply((int) $deposit->importJobId);
+        } catch (SupplierBusy) {
+            return $back($running);
+        } catch (\Throwable $failure) {
+            Tlog::getInstance()->error(\sprintf('Catalog assistant: what follows the import job %d stopped: %s', $deposit->importJobId, $failure));
+
+            return $back($asked ? 'Taking the products offline failed again: the log of the shop says why.' : 'What follows the import failed again: the log of the shop says why.', 'danger');
+        }
+
+        if (!$ran) {
+            return $back($running);
+        }
+
+        // A later import asked while it ran stops it
+        if (null !== $left = $this->absenceApplier->retryOf($deposit)) {
+            return $back($refusal($left));
+        }
+
+        if ($this->absenceApplier->withdrawalRefused($deposit)) {
+            return $back('More products are absent from the files than the number shown when the import was asked: no further product was taken offline. Make a new deposit of these files, simulate it again, then import with the box ticked.');
+        }
+
+        return $back($asked ? 'The products absent from the files are taken offline' : 'The withdrawn products back in the files are to review: nothing was taken offline', 'success');
     }
 
     /**

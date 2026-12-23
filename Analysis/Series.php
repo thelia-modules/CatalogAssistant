@@ -54,4 +54,32 @@ final readonly class Series
     {
         return array_values(array_filter($this->questions, static fn (Question $question): bool => $question->isOpen()));
     }
+
+    /**
+     * The columns whose question waits for an answer: the model of the series does not hold them yet.
+     *
+     * @return list<string>
+     */
+    public function openColumns(): array
+    {
+        return self::openColumnsOf($this->questions);
+    }
+
+    /**
+     * @param list<Question> $questions
+     *
+     * @return list<string>
+     */
+    public static function openColumnsOf(array $questions): array
+    {
+        $columns = [];
+
+        foreach ($questions as $question) {
+            if ($question->isOpen() && ProposalKind::Column === $question->proposal->kind && null !== $question->proposal->column) {
+                $columns[] = $question->proposal->column;
+            }
+        }
+
+        return $columns;
+    }
 }

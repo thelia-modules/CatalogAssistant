@@ -64,7 +64,7 @@ final readonly class ImportLauncher
      */
     public function launch(SupplierModelDefinition $model, string $workFilePath, bool $dryRun, ?int $adminId = null, ?array $workColumns = null, ?\Closure $beforeStart = null): array
     {
-        $mapping = ImportMapping::fromJson($this->generator->generate($model, $workColumns, $this->sampleOf($workFilePath)));
+        $mapping = $this->mappingOf($model, $workFilePath, $workColumns);
         $staged = $this->uploads->stageFromPath($workFilePath, basename($workFilePath));
 
         try {
@@ -100,6 +100,18 @@ final readonly class ImportLauncher
         }
 
         return ['job' => $job, 'started' => $started];
+    }
+
+    /**
+     * The mapping the import reads the work file with.
+     *
+     * @param list<string>|null $workColumns the columns of the work file
+     *
+     * @throws InvalidSupplierModel when the model cannot be imported
+     */
+    public function mappingOf(SupplierModelDefinition $model, string $workFilePath, ?array $workColumns = null): ImportMapping
+    {
+        return ImportMapping::fromJson($this->generator->generate($model, $workColumns, $this->sampleOf($workFilePath)));
     }
 
     /**

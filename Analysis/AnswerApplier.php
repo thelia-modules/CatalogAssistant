@@ -71,7 +71,7 @@ final readonly class AnswerApplier
     public function apply(SupplierModelDefinition $model, Proposal $proposal, array $answer): SupplierModelDefinition
     {
         return match ($proposal->kind) {
-            ProposalKind::Column => $this->column($model, $proposal, $answer),
+            ProposalKind::Column => $this->withValuesOf($this->column($model, $proposal, $answer), (string) $proposal->column),
             ProposalKind::Rule, ProposalKind::SkippedLine => $this->rule($model, $proposal, $answer),
             ProposalKind::Grouping => $this->grouping($model, $proposal, $answer),
             ProposalKind::DefaultCategory => $this->defaultCategory($model, $answer),
@@ -254,7 +254,7 @@ final readonly class AnswerApplier
 
         $model = $model->withChanges(['dictionaries' => $dictionaries]);
 
-        return null === $proposal->column ? $model : $this->withMap($model, $proposal->column, $dictionaries['families']);
+        return null === $proposal->column || $model->readsAsAnotherField('family', $proposal->column) ? $model : $this->withMap($model, $proposal->column, $dictionaries['families']);
     }
 
     /**
@@ -285,7 +285,7 @@ final readonly class AnswerApplier
 
         $model = $model->withChanges(['dictionaries' => $dictionaries]);
 
-        return null === $proposal->column ? $model : $this->withMap($model, $proposal->column, $dictionaries['attributeValues'][$attribute]);
+        return null === $proposal->column || $model->readsAsAnotherField('attribute_value', $proposal->column, $attribute) ? $model : $this->withMap($model, $proposal->column, $dictionaries['attributeValues'][$attribute]);
     }
 
     private function category(SupplierModelDefinition $model, mixed $path): string
@@ -317,6 +317,93 @@ final readonly class AnswerApplier
         $rules[] = $rule;
 
         return $model->withChanges(['profile' => [...$model->profile, 'rules' => $this->purchasePrice->coefficientsLast($rules)]]);
+    }
+
+    /**
+     * The "map" rule written for the values of a column follows what the column holds: read as another field, the column
+     * loses the rule its categories or values had written, and gets it back when it is read that way again. The
+     * dictionaries keep the answers. A rule that is not the copy of a dictionary is left alone.
+     */
+    private function withValuesOf(SupplierModelDefinition $model, string $column): SupplierModelDefinition
+    {
+        $target = $model->profile['columns'][$column] ?? null;
+        $values = $model->dictionaries['attributeValues'];
+        $current = match ($target['field'] ?? null) {
+            CatalogField::Category->value => $model->dictionaries['families'],
+            CatalogField::Attribute->value => $this->valuesOfAttribute($values, (string) ($target['name'] ?? $column)),
+            default => [],
+        };
+        $rules = [];
+        $mapped = false;
+
+        foreach ($model->profile['rules'] ?? [] as $rule) {
+            if ('map' === ($rule['type'] ?? null) && $column === ($rule['column'] ?? null) && !isset($rule['target'])) {
+                if (!$this->isCopyOf($rule['values'], $current) && $this->isCopyOfOne($rule['values'], [$model->dictionaries['families'], ...array_values($values)])) {
+                    continue;
+                }
+
+                $mapped = true;
+            }
+
+            $rules[] = $rule;
+        }
+
+        if ($rules !== ($model->profile['rules'] ?? [])) {
+            $model = $model->withChanges(['profile' => [...$model->profile, 'rules' => $rules]]);
+        }
+
+        return $mapped || [] === $current ? $model : $this->withMap($model, $column, $current);
+    }
+
+    /**
+     * The dictionary carries the title of the shop, the column the name the AI or the merchant gave: the same attribute
+     * whatever the case and the spaces around it.
+     *
+     * @param array<string, array<string, string>> $dictionaries
+     *
+     * @return array<string, string>
+     */
+    private function valuesOfAttribute(array $dictionaries, string $name): array
+    {
+        $values = [];
+
+        foreach ($dictionaries as $attribute => $dictionary) {
+            if (mb_strtolower(trim((string) $attribute)) === mb_strtolower(trim($name))) {
+                $values += $dictionary;
+            }
+        }
+
+        return $values;
+    }
+
+    /**
+     * @param array<string, string>       $values
+     * @param list<array<string, string>> $dictionaries
+     */
+    private function isCopyOfOne(array $values, array $dictionaries): bool
+    {
+        foreach ($dictionaries as $dictionary) {
+            if ($this->isCopyOf($values, $dictionary)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<string, string> $values
+     * @param array<string, string> $dictionary
+     */
+    private function isCopyOf(array $values, array $dictionary): bool
+    {
+        foreach ($values as $from => $to) {
+            if ($to !== ($dictionary[$from] ?? null)) {
+                return false;
+            }
+        }
+
+        return [] !== $values;
     }
 
     /**

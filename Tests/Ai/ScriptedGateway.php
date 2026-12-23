@@ -19,6 +19,10 @@ use Thelia\Domain\Ai\AiGatewayInterface;
 use Thelia\Domain\Ai\AiRequest;
 use Thelia\Domain\Ai\AiResponse;
 use Thelia\Domain\Ai\AiTokenUsage;
+use Thelia\Domain\Ai\Exception\AiGuardrailBlockedException;
+use Thelia\Domain\Ai\Guardrail\CoreGuardrail;
+use Thelia\Domain\Ai\Guardrail\GuardrailStage;
+use Thelia\Domain\Ai\Guardrail\GuardrailVerdict;
 
 /**
  * Answers what the test scripted, in order, and keeps the requests it received.
@@ -31,7 +35,7 @@ final class ScriptedGateway implements AiGatewayInterface
     private static int $logId = 0;
 
     /**
-     * @param list<AiResponse|\Throwable> $responses a scripted exception is thrown in its turn
+     * @param list<AiResponse|\Throwable|\Closure(): AiResponse> $responses a scripted exception is thrown in its turn, a closure runs in its turn and gives the answer
      */
     public function __construct(private array $responses)
     {
@@ -50,6 +54,14 @@ final class ScriptedGateway implements AiGatewayInterface
         return self::response($text, null, '0.001000', $finish);
     }
 
+    /**
+     * The refusal the core throws for an answer cut at the output limit, or out of the shape of the schema.
+     */
+    public static function refusedByTheCore(string $reason = 'truncated', ?int $logId = null): AiGuardrailBlockedException
+    {
+        return new AiGuardrailBlockedException(GuardrailVerdict::fail(CoreGuardrail::OutputSchema->value, GuardrailStage::Output, $reason), $logId);
+    }
+
     public function complete(AiRequest $request): AiResponse
     {
         $this->requests[] = $request;
@@ -60,7 +72,7 @@ final class ScriptedGateway implements AiGatewayInterface
             throw $next;
         }
 
-        return $next;
+        return $next instanceof \Closure ? $next() : $next;
     }
 
     public function stream(AiRequest $request): iterable

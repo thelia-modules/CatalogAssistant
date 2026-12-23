@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace CatalogAssistant\Tests\Integration\Writing;
 
+use CatalogAssistant\Ai\MonthlyCeiling;
 use CatalogAssistant\Ai\StructuredCaller;
 use CatalogAssistant\Fingerprint\FingerprintRepository;
 use CatalogAssistant\Sheet\SheetStateRepository;
@@ -167,10 +168,10 @@ trait WritingFixtures
         ], $productIds)]);
     }
 
-    private function runner(AiGatewayInterface $gateway, int $batch = 2): WritingRunner
+    private function runner(AiGatewayInterface $gateway, int $batch = 2, ?MonthlyCeiling $ceiling = null): WritingRunner
     {
         $output = new SheetOutput(new HtmlCleaner());
-        $caller = new StructuredCaller($gateway);
+        $caller = new StructuredCaller($gateway, ceiling: $ceiling);
         $fingerprints = new FingerprintRepository();
 
         return new WritingRunner(

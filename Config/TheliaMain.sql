@@ -70,12 +70,16 @@ CREATE TABLE `catalog_assistant_sheet_state`
     `state` VARCHAR(16) NOT NULL,
     `reasons` TEXT,
     `supplier_model_id` INTEGER,
+    `withdrawn_at` TIMESTAMP NULL,
+    `state_before_withdrawal` VARCHAR(16),
+    `created_by_model_id` INTEGER,
     `created_at` TIMESTAMP NULL,
     `updated_at` TIMESTAMP NULL,
     PRIMARY KEY (`id`),
     UNIQUE INDEX `catalog_assistant_sheet_state_product_unique` (`product_id`),
     INDEX `idx_catalog_assistant_sheet_state_state` (`state`),
     INDEX `idx_catalog_assistant_sheet_state_model_state` (`supplier_model_id`, `state`),
+    INDEX `fi_catalog_assistant_sheet_state_created_by_model` (`created_by_model_id`),
     CONSTRAINT `fk_catalog_assistant_sheet_state_product`
         FOREIGN KEY (`product_id`)
         REFERENCES `product` (`id`)
@@ -83,6 +87,11 @@ CREATE TABLE `catalog_assistant_sheet_state`
         ON DELETE CASCADE,
     CONSTRAINT `fk_catalog_assistant_sheet_state_model`
         FOREIGN KEY (`supplier_model_id`)
+        REFERENCES `catalog_assistant_supplier_model` (`id`)
+        ON UPDATE CASCADE
+        ON DELETE SET NULL,
+    CONSTRAINT `fk_catalog_assistant_sheet_state_created_by_model`
+        FOREIGN KEY (`created_by_model_id`)
         REFERENCES `catalog_assistant_supplier_model` (`id`)
         ON UPDATE CASCADE
         ON DELETE SET NULL
@@ -439,6 +448,8 @@ CREATE TABLE `catalog_assistant_import_run`
     `owner_token` VARCHAR(64),
     `heartbeat_at` TIMESTAMP NULL,
     `admin_id` INTEGER,
+    `withdraw_absent` TINYINT(1) DEFAULT 0 NOT NULL,
+    `announced_absent` INTEGER,
     `created_at` TIMESTAMP NULL,
     `updated_at` TIMESTAMP NULL,
     PRIMARY KEY (`id`),
@@ -446,6 +457,55 @@ CREATE TABLE `catalog_assistant_import_run`
     CONSTRAINT `fk_catalog_assistant_import_run_deposit`
         FOREIGN KEY (`deposit_id`)
         REFERENCES `catalog_assistant_deposit` (`id`)
+        ON UPDATE CASCADE
+        ON DELETE CASCADE
+) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_general_ci' ROW_FORMAT=DYNAMIC;
+
+-- ---------------------------------------------------------------------
+-- catalog_assistant_file_list
+-- ---------------------------------------------------------------------
+
+DROP TABLE IF EXISTS `catalog_assistant_file_list`;
+
+CREATE TABLE `catalog_assistant_file_list`
+(
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `deposit_id` INTEGER NOT NULL,
+    `job_id` INTEGER,
+    `unreadable_lines` INTEGER DEFAULT 0 NOT NULL,
+    `empty_reference_lines` INTEGER DEFAULT 0 NOT NULL,
+    `applied_at` TIMESTAMP NULL,
+    `withdrawn_count` INTEGER DEFAULT 0 NOT NULL,
+    `returned_count` INTEGER DEFAULT 0 NOT NULL,
+    `withdraw_absent` TINYINT(1) DEFAULT 0 NOT NULL,
+    `announced_absent` INTEGER,
+    `withdrawal_refused` TINYINT(1) DEFAULT 0 NOT NULL,
+    `created_at` TIMESTAMP NULL,
+    `updated_at` TIMESTAMP NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE INDEX `catalog_assistant_file_list_job_unique` (`job_id`),
+    INDEX `idx_catalog_assistant_file_list_deposit` (`deposit_id`, `id`),
+    CONSTRAINT `fk_catalog_assistant_file_list_deposit`
+        FOREIGN KEY (`deposit_id`)
+        REFERENCES `catalog_assistant_deposit` (`id`)
+        ON UPDATE CASCADE
+        ON DELETE CASCADE
+) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_general_ci' ROW_FORMAT=DYNAMIC;
+
+-- ---------------------------------------------------------------------
+-- catalog_assistant_file_reference
+-- ---------------------------------------------------------------------
+
+DROP TABLE IF EXISTS `catalog_assistant_file_reference`;
+
+CREATE TABLE `catalog_assistant_file_reference`
+(
+    `list_id` INTEGER NOT NULL,
+    `reference` VARCHAR(255) NOT NULL,
+    PRIMARY KEY (`list_id`,`reference`),
+    CONSTRAINT `fk_catalog_assistant_file_reference_list`
+        FOREIGN KEY (`list_id`)
+        REFERENCES `catalog_assistant_file_list` (`id`)
         ON UPDATE CASCADE
         ON DELETE CASCADE
 ) ENGINE=InnoDB CHARACTER SET='utf8mb4' COLLATE='utf8mb4_general_ci' ROW_FORMAT=DYNAMIC;

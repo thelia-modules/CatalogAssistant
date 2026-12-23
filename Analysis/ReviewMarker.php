@@ -86,7 +86,9 @@ final class ReviewMarker implements EventSubscriberInterface, ResetInterface
             return;
         }
 
-        $this->sheets->set($event->productId, SheetStatus::ToReview, $this->sheets->reasonsOf($event->productId) + $reasons, $modelId);
+        // A withdrawn product stays withdrawn until the import is over: the reasons wait with it
+        $next = SheetStatus::Withdrawn === $status ? SheetStatus::Withdrawn : SheetStatus::ToReview;
+        $this->sheets->set($event->productId, $next, $this->sheets->reasonsOf($event->productId) + $reasons, $modelId);
     }
 
     /**

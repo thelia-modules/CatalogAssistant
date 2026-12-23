@@ -258,6 +258,26 @@ final readonly class AnalysisRunRepository
         return null === $run ? null : $run->getDepositId();
     }
 
+    /**
+     * Gives a series asked from the page of a deposit, without an analysis, to the latest analysis of that deposit that
+     * gave none. A run that already has its series keeps it: that series would lose its deposit.
+     */
+    public function linkSeries(int $depositId, int $seriesId): void
+    {
+        if (null !== $this->depositIdOfSeries($seriesId)) {
+            return;
+        }
+
+        AnalysisRunQuery::create()
+            ->filterByDepositId($depositId)
+            ->filterByStatus(AnalysisStatus::Done->value)
+            ->filterBySeriesId(null, Criteria::ISNULL)
+            ->orderById(Criteria::DESC)
+            ->findOne()
+            ?->setSeriesId($seriesId)
+            ->save();
+    }
+
     private function progressOf(AnalysisRun $run): AnalysisProgress
     {
         $heartbeat = $run->getHeartbeatAt('Y-m-d H:i:s');

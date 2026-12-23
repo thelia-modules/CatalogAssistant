@@ -44,7 +44,7 @@ final readonly class SupplierModelRepository
             ->setDecimalSeparator($definition->decimalSeparator)
             ->setProfileId($definition->profileId)
             ->setProfile($this->encode($definition->profile))
-            ->setDictionaries($this->encode($definition->dictionaries))
+            ->setDictionaries($this->encode($definition->dictionaries + ([] === $definition->unmatched ? [] : ['unmatched' => $definition->unmatched])))
             ->setInstruction($definition->instruction)
             ->setSettings($this->encode([
                 'certaintyThreshold' => $definition->certaintyThreshold,
@@ -254,6 +254,8 @@ final readonly class SupplierModelRepository
     {
         $settings = null === $row->getSettings() || '' === $row->getSettings() ? [] : $this->decode($row->getSettings());
 
+        $dictionaries = $this->decode($row->getDictionaries());
+
         return SupplierModelDefinition::fromArray($settings + [
             'name' => $row->getName(),
             'version' => $row->getVersion(),
@@ -261,7 +263,8 @@ final readonly class SupplierModelRepository
             'joinKey' => $row->getJoinKey(),
             'decimalSeparator' => $row->getDecimalSeparator(),
             'files' => $this->decode($row->getFiles()),
-            'dictionaries' => $this->decode($row->getDictionaries()),
+            'dictionaries' => $dictionaries,
+            'unmatched' => $dictionaries['unmatched'] ?? [],
             'instruction' => (string) $row->getInstruction(),
             'profile' => $this->decode($row->getProfile()),
         ], $row->getId(), $row->getProfileId());

@@ -16,6 +16,7 @@ namespace CatalogAssistant\Sheet;
 
 use CatalogAssistant\Model\SheetState;
 use CatalogAssistant\Model\SheetStateQuery;
+use Propel\Runtime\Propel;
 
 /**
  * The state of each product sheet the module handles. The state lives here, never in a category of the shop tree.
@@ -34,6 +35,14 @@ final readonly class SheetStateRepository
             ->setReasons(null === $reasons ? null : json_encode($reasons, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE))
             ->setSupplierModelId($supplierModelId ?? $row->getSupplierModelId())
             ->save();
+    }
+
+    /**
+     * The supplier model whose import created the product: written once, never replaced.
+     */
+    public function noteOrigin(int $productId, int $supplierModelId): void
+    {
+        Propel::getConnection()->prepare('UPDATE `catalog_assistant_sheet_state` SET `created_by_model_id` = ? WHERE `product_id` = ? AND `created_by_model_id` IS NULL')->execute([$supplierModelId, $productId]);
     }
 
     public function statusOf(int $productId): ?SheetStatus

@@ -16,23 +16,29 @@ namespace CatalogAssistant\Tests\Integration\Analysis;
 
 use CatalogAssistant\Ai\AiCallFailed;
 use CatalogAssistant\Ai\AiFailureReason;
+use CatalogAssistant\Analysis\DepositInput;
 use CatalogAssistant\Analysis\FileAnalyzer;
 use CatalogAssistant\Analysis\OpenQuestionsRemain;
 use CatalogAssistant\Analysis\OutcomeStatus;
 use CatalogAssistant\Analysis\ProposalKind;
+use CatalogAssistant\Analysis\Question;
 use CatalogAssistant\Analysis\ReviewMarkRepository;
 use CatalogAssistant\Analysis\SeriesRepository;
 use CatalogAssistant\Analysis\SeriesService;
 use CatalogAssistant\Analysis\ValueMatcher;
+use CatalogAssistant\Analysis\ValuesUnanswered;
 use CatalogAssistant\Model\AnalysisQuestionQuery;
 use CatalogAssistant\Model\AnalysisSeriesQuery;
 use CatalogAssistant\Model\ReviewMarkQuery;
 use CatalogAssistant\Model\SupplierModelQuery;
 use CatalogAssistant\Supplier\InvalidSupplierModel;
+use CatalogAssistant\Supplier\SupplierModelDefinition;
 use CatalogAssistant\Supplier\SupplierModelRepository;
 use CatalogAssistant\Tests\Ai\ScriptedGateway;
 use CatalogAssistant\Tests\TemporaryDirectory;
 use CatalogAssistant\Tests\Unit\Analysis\FileAnalyzerTest;
+use Propel\Runtime\Propel;
+use Psr\Log\AbstractLogger;
 use Thelia\Domain\Ai\Exception\AiBudgetExceededException;
 use Thelia\Domain\Ai\Exception\InactiveAiUsageException;
 use Thelia\Test\IntegrationTestCase;
@@ -231,7 +237,7 @@ final class DepositAnalyzerTest extends IntegrationTestCase
 
         foreach ([[new AiBudgetExceededException(FileAnalyzer::USAGE), AiFailureReason::BudgetExceeded], [new InactiveAiUsageException(FileAnalyzer::USAGE), AiFailureReason::InactiveUsage]] as [$exception, $reason]) {
             try {
-                $this->analyzer(new ScriptedGateway([$exception]))->analyse('Unknown', [new \CatalogAssistant\Analysis\DepositInput($unknown, 'unknown.csv')], $this->locale());
+                $this->analyzer(new ScriptedGateway([$exception]))->analyse('Unknown', [new DepositInput($unknown, 'unknown.csv')], $this->locale());
                 self::fail('The failure must come out.');
             } catch (AiCallFailed $failed) {
                 self::assertSame($reason, $failed->reason);
@@ -262,7 +268,7 @@ final class DepositAnalyzerTest extends IntegrationTestCase
     {
         $before = SupplierModelQuery::create()->count();
         $path = $this->writeFile('tarif.csv', "Référence;Désignation;Famille;Taille;Prix achat;Marque\nHJ-1-S;Casque jet ABS 1;CASQUES JET;S;40,50;ACME\nHJ-1-M;Casque jet ABS 1;CASQUES JET;M;41,50;ACME\nHJ-2-M;Casque jet ABS 2;CASQUES JET;M;42,50;ACME\n");
-        $deposit = [new \CatalogAssistant\Analysis\DepositInput($path, 'tarif.csv')];
+        $deposit = [new DepositInput($path, 'tarif.csv')];
         $gateway = new ScriptedGateway([
             ScriptedGateway::structured(FileAnalyzerTest::answer(), '0.020000'),
             self::matchesAnswer([['id' => 1, 'target' => 'Casques zz > Jet zz', 'alternatives' => [], 'certainty' => 0.9, 'reason' => 'Helmets']]),
@@ -323,7 +329,7 @@ final class DepositAnalyzerTest extends IntegrationTestCase
             ScriptedGateway::structured(FileAnalyzerTest::answer(['grouping' => null, 'defaultCategory' => null])),
             self::matchesAnswer([['id' => 1, 'target' => 'Casques zz > Jet zz', 'alternatives' => [], 'certainty' => 0.9, 'reason' => 'Helmets']]),
         ]);
-        $outcome = $this->analyzer($gateway)->analyse('Unusable supplier', [new \CatalogAssistant\Analysis\DepositInput($path, 'tarif.csv')], $this->locale());
+        $outcome = $this->analyzer($gateway)->analyse('Unusable supplier', [new DepositInput($path, 'tarif.csv')], $this->locale());
         $series = (new SeriesRepository())->find((int) $outcome->seriesId);
         $reference = array_values(array_filter($series->questions, static fn ($question): bool => 'Référence' === $question->proposal->subject))[0];
         $service = $this->seriesService();
@@ -347,7 +353,7 @@ final class DepositAnalyzerTest extends IntegrationTestCase
             ScriptedGateway::structured(FileAnalyzerTest::answer(['grouping' => null, 'defaultCategory' => null])),
             self::matchesAnswer([['id' => 1, 'target' => 'Casques zz > Jet zz', 'alternatives' => [], 'certainty' => 0.9, 'reason' => 'Helmets']]),
         ]);
-        $outcome = $this->analyzer($gateway)->analyse('Taken name', [new \CatalogAssistant\Analysis\DepositInput($path, 'tarif.csv')], $this->locale());
+        $outcome = $this->analyzer($gateway)->analyse('Taken name', [new DepositInput($path, 'tarif.csv')], $this->locale());
         $service = $this->seriesService();
         $service->acceptAllAboveThreshold((int) $outcome->seriesId);
         $this->answerThePurchasePrice($service, (int) $outcome->seriesId);
@@ -370,10 +376,56 @@ final class DepositAnalyzerTest extends IntegrationTestCase
             self::matchesAnswer([['id' => 1, 'target' => 'Casques zz > Jet zz', 'alternatives' => [], 'certainty' => 0.9, 'reason' => 'Helmets']]),
         ]);
 
-        $outcome = $this->analyzer($gateway)->analyse('Retried supplier', [new \CatalogAssistant\Analysis\DepositInput($path, 'tarif.csv')], $this->locale());
+        $outcome = $this->analyzer($gateway)->analyse('Retried supplier', [new DepositInput($path, 'tarif.csv')], $this->locale());
 
         self::assertCount(3, $gateway->requests);
         self::assertSame(3, $outcome->requests);
+    }
+
+    public function testAValueTheAiDidNotAnswerWaitsForTheMerchant(): void
+    {
+        $saved = $this->saveAcme();
+        $gateway = new ScriptedGateway([self::matchesAnswer([]), self::matchesAnswer([])]);
+
+        $outcome = $this->analyzer($gateway)->analyse('Whatever', $this->deposit([...$this->knownLines(), ...$this->blousons(2)]), $this->locale());
+
+        self::assertNotNull($outcome->seriesId);
+        self::assertCount(2, (new SupplierModelRepository())->find((int) $saved->id)->dictionaries['families']);
+
+        $service = $this->seriesService();
+
+        self::assertSame(0, $service->acceptAllAboveThreshold($outcome->seriesId));
+
+        foreach ([false, true] as $acceptUnanswered) {
+            try {
+                $service->finish($outcome->seriesId, $acceptUnanswered);
+                self::fail('A value without an answer keeps the series open.');
+            } catch (ValuesUnanswered $waiting) {
+                self::assertSame(1, $waiting->values);
+            }
+        }
+
+        $next = new ScriptedGateway([self::matchesAnswer([]), self::matchesAnswer([])]);
+        $again = $this->analyzer($next)->analyse('Whatever', $this->deposit([...$this->knownLines(), ...$this->blousons(2)], 'acme-next.csv'), $this->locale());
+
+        self::assertStringContainsString('BLOUSONS HIVER', $next->requests[0]->untrustedContents[0]->content, 'the merchant started an analysis: the value is asked again');
+        self::assertSame($outcome->seriesId, $again->seriesId);
+        self::assertCount(1, (new SeriesRepository())->find($outcome->seriesId)->openQuestions(), 'never twice the same question');
+
+        $service->answer((new SeriesRepository())->find($outcome->seriesId)->openQuestions()[0]->id, ['category' => 'Blousons zz']);
+
+        self::assertSame('Blousons zz', $service->finish($outcome->seriesId)->dictionaries['families']['BLOUSONS HIVER']);
+    }
+
+    public function testEveryValueTheAiDidNotAnswerIsAskedBeyondTheLimitOfQuestions(): void
+    {
+        $this->saveAcme();
+        $gateway = new ScriptedGateway([self::matchesAnswer([]), self::matchesAnswer([])]);
+
+        $outcome = $this->analyzer($gateway)->analyse('Whatever', $this->deposit([...$this->knownLines(), ...$this->families(25)]), $this->locale());
+
+        self::assertSame(0, $outcome->appliedWithoutQuestion);
+        self::assertCount(25, (new SeriesRepository())->find((int) $outcome->seriesId)->openQuestions());
     }
 
     public function testTwoModelsThatFitAsWellAreLeftToTheMerchant(): void
@@ -507,7 +559,7 @@ final class DepositAnalyzerTest extends IntegrationTestCase
     public function testAnUnknownDepositMadeAgainWhileItsSeriesIsOpenGetsTheSeriesBackWithoutRequest(): void
     {
         $path = $this->writeFile('tarif.csv', "Référence;Désignation;Famille;Taille;Prix achat;Marque\nHJ-1-S;Casque jet ABS 1;CASQUES JET;S;40,50;ACME\nHJ-1-M;Casque jet ABS 1;CASQUES JET;M;41,50;ACME\n");
-        $deposit = [new \CatalogAssistant\Analysis\DepositInput($path, 'tarif.csv')];
+        $deposit = [new DepositInput($path, 'tarif.csv')];
         $first = $this->analyzer(new ScriptedGateway([
             ScriptedGateway::structured(FileAnalyzerTest::answer()),
             self::matchesAnswer([['id' => 1, 'target' => 'Casques zz > Jet zz', 'alternatives' => [], 'certainty' => 0.9, 'reason' => 'Helmets']]),
@@ -531,11 +583,11 @@ final class DepositAnalyzerTest extends IntegrationTestCase
         $first = $this->analyzer(new ScriptedGateway([
             ScriptedGateway::structured(FileAnalyzerTest::answer(['grouping' => null, 'defaultCategory' => null])),
             self::matchesAnswer([['id' => 1, 'target' => 'Casques zz > Jet zz', 'alternatives' => [], 'certainty' => 0.9, 'reason' => 'Helmets']]),
-        ]))->analyse('Tarif supplier', [new \CatalogAssistant\Analysis\DepositInput($path, 'tarif.csv')], $this->locale());
+        ]))->analyse('Tarif supplier', [new DepositInput($path, 'tarif.csv')], $this->locale());
         $gateway = new ScriptedGateway([new AiBudgetExceededException(FileAnalyzer::USAGE)]);
 
         try {
-            $this->analyzer($gateway)->analyse('Other supplier', [new \CatalogAssistant\Analysis\DepositInput($other, 'other.csv')], $this->locale());
+            $this->analyzer($gateway)->analyse('Other supplier', [new DepositInput($other, 'other.csv')], $this->locale());
             self::fail('Another file is analysed on its own.');
         } catch (AiCallFailed) {
             self::assertCount(1, $gateway->requests);
@@ -552,7 +604,7 @@ final class DepositAnalyzerTest extends IntegrationTestCase
             self::matchesAnswer([['id' => 1, 'target' => 'Casques zz > Jet zz', 'alternatives' => [], 'certainty' => 0.5, 'reason' => 'Helmets']]),
         ]);
 
-        $outcome = $this->analyzer($gateway)->analyse('Injected supplier', [new \CatalogAssistant\Analysis\DepositInput($path, 'tarif.csv')], $this->locale());
+        $outcome = $this->analyzer($gateway)->analyse('Injected supplier', [new DepositInput($path, 'tarif.csv')], $this->locale());
 
         self::assertNotNull($outcome->seriesId);
 
@@ -573,5 +625,343 @@ final class DepositAnalyzerTest extends IntegrationTestCase
         self::assertNotSame([], $written);
         self::assertStringNotContainsString($injection, implode("\n", $written));
         self::assertStringContainsString($injection, $gateway->requests[0]->untrustedContents[0]->content, 'the cell did reach the AI, as a document');
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private static function answersFor(int $count, float $certainty, string $target = 'Casques zz > Jet zz'): array
+    {
+        return array_map(static fn (int $id): array => ['id' => $id, 'target' => $target, 'alternatives' => [], 'certainty' => $certainty, 'reason' => 'Looks like it'], range(1, $count));
+    }
+
+    public function testAValueAskedAgainChangesItsOwnQuestionWhenItGetsAnAnswer(): void
+    {
+        $saved = $this->saveAcme();
+        $first = $this->analyzer(new ScriptedGateway([self::matchesAnswer([]), self::matchesAnswer([])]))->analyse('Whatever', $this->deposit([...$this->knownLines(), ...$this->families(2)]), $this->locale());
+        $answer = self::matchesAnswer([
+            ['id' => 1, 'target' => 'Casques zz > Jet zz', 'alternatives' => [], 'certainty' => 0.9, 'reason' => 'Sure'],
+            ['id' => 2, 'target' => 'Gants zz > Été zz', 'alternatives' => [], 'certainty' => 0.5, 'reason' => 'Not sure'],
+        ]);
+
+        $again = $this->analyzer(new ScriptedGateway([$answer]))->analyse('Whatever', $this->deposit([...$this->knownLines(), ...$this->families(2)], 'acme-next.csv'), $this->locale());
+
+        self::assertSame($first->seriesId, $again->seriesId);
+        self::assertSame(1, $again->appliedWithoutQuestion);
+        self::assertSame('Casques zz > Jet zz', (new SupplierModelRepository())->find((int) $saved->id)->dictionaries['families']['FAMILY 01']);
+
+        $series = (new SeriesRepository())->find((int) $first->seriesId);
+
+        self::assertCount(2, $series->questions);
+        self::assertCount(1, $series->openQuestions());
+        self::assertFalse($series->openQuestions()[0]->proposal->isUnanswered());
+        self::assertSame(['category' => 'Gants zz > Été zz'], $series->openQuestions()[0]->proposal->answer);
+    }
+
+    public function testAValueLeftWithoutAMatchIsKeptOnTheModelUntilAnAnalysisMatchesIt(): void
+    {
+        $saved = $this->saveAcme();
+        $lines = [...$this->knownLines(), ...$this->families(250)];
+        $gateway = new ScriptedGateway([self::matchesAnswer(self::answersFor(100, 0.9)), self::matchesAnswer([]), self::matchesAnswer([]), self::matchesAnswer([]), self::matchesAnswer([])]);
+
+        $outcome = $this->analyzer($gateway)->analyse('Whatever', $this->deposit($lines), $this->locale());
+
+        self::assertSame(150, $outcome->unmatchedValues);
+        self::assertNull($outcome->seriesId, 'no question');
+        self::assertCount(150, (new SupplierModelRepository())->find((int) $saved->id)->unmatched);
+
+        $next = new ScriptedGateway([self::matchesAnswer(self::answersFor(100, 0.9)), self::matchesAnswer(self::answersFor(50, 0.9))]);
+        $this->analyzer($next)->analyse('Whatever', $this->deposit($lines, 'acme-next.csv'), $this->locale());
+
+        self::assertSame([], (new SupplierModelRepository())->find((int) $saved->id)->unmatched);
+    }
+
+    public function testQuestionsOfASeriesFinishedWhileTheAiAnsweredGoInANewOne(): void
+    {
+        $this->saveAcme();
+        $first = $this->analyzer(new ScriptedGateway([self::matchesAnswer(self::answersFor(1, 0.5))]))->analyse('Whatever', $this->deposit([...$this->knownLines(), ...$this->families(1)]), $this->locale());
+        $finishing = function () use ($first): \Thelia\Domain\Ai\AiResponse {
+            $this->seriesService()->finish((int) $first->seriesId, true);
+
+            return self::matchesAnswer(self::answersFor(1, 0.5));
+        };
+
+        $second = $this->analyzer(new ScriptedGateway([$finishing]))->analyse('Whatever', $this->deposit([...$this->knownLines(), ...$this->families(2)], 'acme-next.csv'), $this->locale());
+
+        self::assertNotSame($first->seriesId, $second->seriesId);
+        self::assertCount(0, (new SeriesRepository())->find((int) $first->seriesId)->openQuestions());
+        self::assertCount(1, (new SeriesRepository())->find((int) $second->seriesId)->openQuestions());
+    }
+
+    public function testAnAnswerGivenWhileTheAiAnsweredIsNotOverwritten(): void
+    {
+        $saved = $this->saveAcme();
+        $first = $this->analyzer(new ScriptedGateway([self::matchesAnswer(self::answersFor(1, 0.5))]))->analyse('Whatever', $this->deposit([...$this->knownLines(), ...$this->families(1)]), $this->locale());
+        $answering = function () use ($first): \Thelia\Domain\Ai\AiResponse {
+            $this->seriesService()->answer((new SeriesRepository())->find((int) $first->seriesId)->openQuestions()[0]->id, ['category' => 'Gants zz']);
+
+            return self::matchesAnswer(self::answersFor(1, 0.9));
+        };
+
+        $this->analyzer(new ScriptedGateway([$answering]))->analyse('Whatever', $this->deposit([...$this->knownLines(), ...$this->families(2)], 'acme-next.csv'), $this->locale());
+
+        $families = (new SupplierModelRepository())->find((int) $saved->id)->dictionaries['families'];
+
+        self::assertSame('Gants zz', $families['FAMILY 01']);
+        self::assertSame('Casques zz > Jet zz', $families['FAMILY 02']);
+    }
+
+    public function testValuesWithoutAnAnswerDoNotFillTheQuestionsOfTheSeries(): void
+    {
+        $this->saveAcme();
+        $first = $this->analyzer(new ScriptedGateway([self::matchesAnswer([]), self::matchesAnswer([])]))->analyse('Whatever', $this->deposit([...$this->knownLines(), ...$this->families(25)]), $this->locale());
+        $more = array_map(static fn (int $number): string => \sprintf('%02d-2-M;Other;OTHER %02d;M;10,00', $number, $number), range(1, 22));
+        // The new values are sent first, the 25 asked again after them
+        $doubtful = self::matchesAnswer(self::answersFor(22, 0.4));
+
+        $second = $this->analyzer(new ScriptedGateway([$doubtful, $doubtful]))->analyse('Whatever', $this->deposit([...$this->knownLines(), ...$this->families(25), ...$more], 'acme-next.csv'), $this->locale());
+
+        self::assertSame($first->seriesId, $second->seriesId);
+        self::assertCount(45, (new SeriesRepository())->find((int) $first->seriesId)->openQuestions(), '25 without an answer and 20 doubtful ones');
+        self::assertSame(2, $second->appliedWithoutQuestion);
+    }
+
+    public function testTheOpenSeriesOfAnUnknownSupplierHasItsUnansweredValuesAskedAgain(): void
+    {
+        $path = $this->writeFile('tarif.csv', "Référence;Désignation;Famille;Taille;Prix achat;Marque\nHJ-1-S;Casque;CASQUES JET;S;40,50;ACME\n");
+        $deposit = [new DepositInput($path, 'tarif.csv')];
+        $first = $this->analyzer(new ScriptedGateway([ScriptedGateway::structured(FileAnalyzerTest::answer(['grouping' => null, 'defaultCategory' => null])), self::matchesAnswer([]), self::matchesAnswer([])]))->analyse('Unknown supplier', $deposit, $this->locale());
+        $gateway = new ScriptedGateway([self::matchesAnswer(self::answersFor(1, 0.9))]);
+
+        $again = $this->analyzer($gateway)->analyse('Unknown supplier', $deposit, $this->locale());
+
+        self::assertCount(1, $gateway->requests, 'the file is not analysed again');
+        self::assertSame($first->seriesId, $again->seriesId);
+        self::assertSame(1, $again->appliedWithoutQuestion);
+
+        $series = (new SeriesRepository())->find((int) $first->seriesId);
+
+        self::assertSame('Casques zz > Jet zz', $series->proposedModel['dictionaries']['families']['CASQUES JET']);
+        self::assertSame([], array_filter($series->openQuestions(), static fn (Question $question): bool => $question->proposal->isUnanswered()));
+    }
+
+    public function testAnUnknownSupplierAnalysedAgainStillCountsTheValuesLeftWithoutAMatch(): void
+    {
+        $path = $this->writeFile('tarif.csv', "Référence;Désignation;Famille;Taille;Prix achat;Marque\nHJ-1-S;Casque;CASQUES JET;S;40,50;ACME\n");
+        $deposit = [new DepositInput($path, 'tarif.csv')];
+        $first = $this->analyzer(new ScriptedGateway([ScriptedGateway::structured(FileAnalyzerTest::answer(['grouping' => null, 'defaultCategory' => null])), self::matchesAnswer([]), self::matchesAnswer([])]))->analyse('Unknown supplier', $deposit, $this->locale());
+        $repository = new SeriesRepository();
+        $model = $repository->find((int) $first->seriesId)->proposedModel;
+        $model['unmatched'] = [['kind' => 'family', 'column' => 'Famille', 'value' => 'LEFT ASIDE', 'attribute' => null]];
+        $repository->updateProposedModel((int) $first->seriesId, SupplierModelDefinition::fromArray($model));
+
+        $asking = $this->analyzer(new ScriptedGateway([self::matchesAnswer(self::answersFor(1, 0.9))]))->analyse('Unknown supplier', $deposit, $this->locale());
+        $nothingToAsk = $this->analyzer(new ScriptedGateway([]))->analyse('Unknown supplier', $deposit, $this->locale());
+
+        self::assertSame([1, 1], [$asking->unmatchedValues, $nothingToAsk->unmatchedValues]);
+    }
+
+    /**
+     * Runs $write once, as soon as a row is locked: what another request committed between the first read of the service
+     * and its lock.
+     */
+    private function onTheNextLock(\Closure $write): void
+    {
+        $connection = Propel::getWriteConnection('TheliaMain');
+        $connection->useDebug(true);
+        $connection->setLogger(new class($write) extends AbstractLogger {
+            public function __construct(private ?\Closure $write)
+            {
+            }
+
+            public function log($level, string|\Stringable $message, array $context = []): void
+            {
+                if (null !== $this->write && str_contains((string) $message, 'FOR UPDATE')) {
+                    [$write, $this->write] = [$this->write, null];
+                    $write();
+                }
+            }
+        });
+    }
+
+    protected function tearDown(): void
+    {
+        Propel::getWriteConnection('TheliaMain')->useDebug(false);
+        parent::tearDown();
+    }
+
+    private function seriesOfAnUnknownSupplier(): int
+    {
+        $path = $this->writeFile('tarif.csv', "Référence;Désignation;Famille;Taille;Prix achat;Marque\nHJ-1-S;Casque;CASQUES JET;S;40,50;ACME\n");
+        $gateway = new ScriptedGateway([ScriptedGateway::structured(FileAnalyzerTest::answer(['grouping' => null, 'defaultCategory' => null])), self::matchesAnswer(self::answersFor(1, 0.5))]);
+
+        return (int) $this->analyzer($gateway)->analyse('Unknown supplier', [new DepositInput($path, 'tarif.csv')], $this->locale())->seriesId;
+    }
+
+    private function familyQuestion(int $seriesId): Question
+    {
+        foreach ((new SeriesRepository())->find($seriesId)->questions as $question) {
+            if (ProposalKind::Family === $question->proposal->kind) {
+                return $question;
+            }
+        }
+
+        self::fail('The series asks no family');
+    }
+
+    private function writeAFamilyInTheProposedModel(int $seriesId): void
+    {
+        $repository = new SeriesRepository();
+        $model = $repository->find($seriesId)->proposedModel;
+        $model['dictionaries']['families']['WRITTEN MEANWHILE'] = 'Gants zz';
+        $repository->updateProposedModel($seriesId, SupplierModelDefinition::fromArray($model));
+    }
+
+    public function testAnAnswerAndItsChangeAreWrittenOnTheModelAsItIsOnceLocked(): void
+    {
+        $this->createShop();
+        $seriesId = $this->seriesOfAnUnknownSupplier();
+        $question = $this->familyQuestion($seriesId);
+        $this->onTheNextLock(fn () => $this->writeAFamilyInTheProposedModel($seriesId));
+
+        $this->seriesService()->answer($question->id, ['category' => 'Casques zz']);
+
+        $families = (new SeriesRepository())->find($seriesId)->proposedModel['dictionaries']['families'];
+        self::assertSame(['CASQUES JET' => 'Casques zz', 'WRITTEN MEANWHILE' => 'Gants zz'], [...['CASQUES JET' => $families['CASQUES JET'] ?? null], ...['WRITTEN MEANWHILE' => $families['WRITTEN MEANWHILE'] ?? null]]);
+
+        $this->onTheNextLock(static function () use ($seriesId): void {
+            $repository = new SeriesRepository();
+            $model = $repository->find($seriesId)->proposedModel;
+            $model['dictionaries']['families']['WRITTEN LATER'] = 'Gants zz';
+            $repository->updateProposedModel($seriesId, SupplierModelDefinition::fromArray($model));
+        });
+
+        $this->seriesService()->revise($question->id, ['category' => 'Gants zz']);
+
+        $families = (new SeriesRepository())->find($seriesId)->proposedModel['dictionaries']['families'];
+        self::assertSame('Gants zz', $families['CASQUES JET']);
+        self::assertArrayHasKey('WRITTEN LATER', $families);
+    }
+
+    public function testAcceptingInABlockLeavesAQuestionAnsweredMeanwhile(): void
+    {
+        $this->saveAcme();
+        $outcome = $this->analyzer(new ScriptedGateway([self::matchesAnswer(self::answersFor(1, 0.95, 'Casques zz > Modulables zz'))]))->analyse('Whatever', $this->deposit([...$this->knownLines(), ...$this->families(1)]), $this->locale());
+        $question = (new SeriesRepository())->find((int) $outcome->seriesId)->openQuestions()[0];
+        $this->onTheNextLock(static fn () => (new SeriesRepository())->markAnswered($question->id, ['category' => 'Gants zz']));
+
+        self::assertSame(0, $this->seriesService()->acceptAllAboveThreshold((int) $outcome->seriesId));
+        self::assertSame(['category' => 'Gants zz'], (new SeriesRepository())->findQuestion($question->id)->given);
+    }
+
+    public function testAValueLeftWithoutAMatchThatBecomesAQuestionLeavesTheWaitingValues(): void
+    {
+        $saved = $this->saveAcme();
+        $repository = new SupplierModelRepository();
+        $repository->save($repository->find((int) $saved->id)->withUnmatched([['kind' => 'family', 'column' => 'Famille', 'value' => 'FAMILY 01', 'attribute' => null], ['kind' => 'family', 'column' => 'Famille', 'value' => 'NOT IN THE FILE', 'attribute' => null]]));
+
+        $this->analyzer(new ScriptedGateway([self::matchesAnswer(self::answersFor(1, 0.5))]))->analyse('Whatever', $this->deposit([...$this->knownLines(), ...$this->families(1)]), $this->locale());
+
+        self::assertSame(['NOT IN THE FILE'], array_column($repository->find((int) $saved->id)->unmatched, 'value'));
+    }
+
+    public function testTheMerchantAnswersHimselfTheValuesLeftWithoutAMatch(): void
+    {
+        $saved = $this->saveAcme();
+        $repository = new SupplierModelRepository();
+        $repository->save($repository->find((int) $saved->id)->withUnmatched([
+            ['kind' => 'family', 'column' => 'Famille', 'value' => 'FAMILY 01', 'attribute' => null],
+            ['kind' => 'attribute_value', 'column' => 'Taille', 'value' => 'XXXL', 'attribute' => 'Taille zz'],
+        ]));
+
+        $seriesId = (int) $this->seriesService()->answerMyself((int) $saved->id, $this->locale());
+
+        $questions = (new SeriesRepository())->find($seriesId)->openQuestions();
+        self::assertSame(['FAMILY 01', 'XXXL'], array_map(static fn (Question $question): string => $question->proposal->subject, $questions));
+        self::assertTrue($questions[0]->proposal->mustBeAnswered(), 'never accepted with the others');
+        self::assertSame([], $repository->find((int) $saved->id)->unmatched);
+        self::assertNull($this->seriesService()->answerMyself((int) $saved->id, $this->locale()));
+
+        $repository->save($repository->find((int) $saved->id)->withUnmatched([['kind' => 'family', 'column' => 'Famille', 'value' => 'family 01', 'attribute' => null], ['kind' => 'family', 'column' => 'Famille', 'value' => 'FAMILY 02', 'attribute' => null]]));
+
+        self::assertSame($seriesId, $this->seriesService()->answerMyself((int) $saved->id, $this->locale()));
+        self::assertCount(3, (new SeriesRepository())->find($seriesId)->openQuestions(), 'a value already asked is not asked twice');
+
+        $this->seriesService()->answer($questions[0]->id, ['category' => 'Gants zz']);
+
+        self::assertSame('Gants zz', $repository->find((int) $saved->id)->dictionaries['families']['FAMILY 01']);
+    }
+
+    public function testAValueWhoseColumnWasCorrectedNoLongerWaits(): void
+    {
+        $saved = $this->saveAcme();
+        $repository = new SupplierModelRepository();
+        $left = [
+            ['kind' => 'family', 'column' => 'Famille', 'value' => 'FAMILY 01', 'attribute' => null],
+            ['kind' => 'family', 'column' => 'Famille', 'value' => 'casques jet', 'attribute' => null],
+            ['kind' => 'attribute_value', 'column' => 'Taille', 'value' => 'XXXL', 'attribute' => 'Taille zz'],
+        ];
+        $repository->save($repository->find((int) $saved->id)->withChanges(['unmatched' => $left]));
+        $this->readColumnAs((int) $saved->id, 'Famille', ['field' => 'feature', 'name' => 'Famille']);
+
+        $seriesId = (int) $this->seriesService()->answerMyself((int) $saved->id, $this->locale());
+
+        self::assertSame(['XXXL'], array_map(static fn (Question $question): string => $question->proposal->subject, (new SeriesRepository())->find($seriesId)->openQuestions()));
+        self::assertSame(['FAMILY 01'], array_column($repository->find((int) $saved->id)->unmatched, 'value'), 'kept, in case the column is read back');
+        self::assertSame([], $repository->find((int) $saved->id)->awaitedUnmatched());
+
+        $this->readColumnAs((int) $saved->id, 'Famille', ['field' => 'category']);
+        self::assertSame(['FAMILY 01'], array_column($repository->find((int) $saved->id)->awaitedUnmatched(), 'value'));
+    }
+
+    public function testAProductNoLongerWaitsOnceAColumnIsReadAsTheCategory(): void
+    {
+        $saved = $this->saveAcme();
+        $repository = new SupplierModelRepository();
+        $repository->save($repository->find((int) $saved->id)->withChanges(['unmatched' => [['kind' => 'reference', 'column' => 'REF', 'value' => 'R-1', 'attribute' => null]]]));
+
+        self::assertNull($this->seriesService()->answerMyself((int) $saved->id, $this->locale()));
+        self::assertNull((new SeriesRepository())->openIdOfModel((int) $saved->id), 'no empty series');
+
+        $this->readColumnAs((int) $saved->id, 'Famille', ['field' => 'feature', 'name' => 'Famille']);
+        $seriesId = (int) $this->seriesService()->answerMyself((int) $saved->id, $this->locale());
+
+        self::assertSame(['R-1'], array_map(static fn (Question $question): string => $question->proposal->subject, (new SeriesRepository())->find($seriesId)->openQuestions()));
+    }
+
+    public function testAnOpenQuestionOfACorrectedColumnIsNeitherRequiredNorAnswerable(): void
+    {
+        $saved = $this->saveAcme();
+        $repository = new SupplierModelRepository();
+        $repository->save($repository->find((int) $saved->id)->withUnmatched([['kind' => 'family', 'column' => 'Famille', 'value' => 'FAMILY 01', 'attribute' => null]]));
+        $seriesId = (int) $this->seriesService()->answerMyself((int) $saved->id, $this->locale());
+        $question = (new SeriesRepository())->find($seriesId)->openQuestions()[0];
+        $this->readColumnAs((int) $saved->id, 'Famille', ['field' => 'feature', 'name' => 'Famille']);
+
+        self::assertSame([], (new SeriesRepository())->openQuestionsOfModel((int) $saved->id));
+        self::assertNull((new SeriesRepository())->openIdOfModel((int) $saved->id));
+        self::assertSame([], (new SeriesRepository())->find($seriesId)->openQuestions());
+
+        try {
+            $this->seriesService()->answer($question->id, ['category' => 'Gants zz']);
+            self::fail('The question is no longer asked');
+        } catch (\LogicException) {
+        }
+
+        self::assertArrayNotHasKey('FAMILY 01', $repository->find((int) $saved->id)->dictionaries['families']);
+
+        $this->seriesService()->finish($seriesId);
+    }
+
+    /**
+     * @param array<string, string> $target
+     */
+    private function readColumnAs(int $modelId, string $column, array $target): void
+    {
+        $repository = new SupplierModelRepository();
+        $model = $repository->find($modelId);
+        $profile = $model->profile;
+        $profile['columns'][$column] = $target;
+        $repository->save($model->withChanges(['profile' => $profile]));
     }
 }
